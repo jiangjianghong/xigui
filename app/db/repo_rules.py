@@ -10,11 +10,13 @@
 from __future__ import annotations
 
 from typing import Any
+from copy import deepcopy
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.db.models import Project, Rule
+from app.db.models import Project, Rule, RuleVersion
+from app.db import repo_rule_versions
 
 # 前端提交的规则字段 → 表列名。``id`` 单列出来因为列名不同。
 _FIELDS = (
@@ -35,7 +37,9 @@ def list_rules(
     project_key: str | None = None,
     unassigned: bool = False,
 ) -> list[Rule]:
-    stmt = select(Rule).options(joinedload(Rule.project))
+    stmt = select(Rule).options(
+        joinedload(Rule.project), selectinload(Rule.versions).defer(RuleVersion.config)
+    )
     if unassigned:
         stmt = stmt.where(Rule.project_id.is_(None))
     elif project_key is not None:
@@ -46,7 +50,10 @@ def list_rules(
 
 def get_by_rule_id(db: Session, rule_id: str) -> Rule | None:
     return db.scalars(
-        select(Rule).options(joinedload(Rule.project)).where(Rule.rule_id == rule_id)
+        select(Rule).options(
+            joinedload(Rule.project), selectinload(Rule.versions).defer(RuleVersion.config)
+        )
+        .where(Rule.rule_id == rule_id)
     ).first()
 
 
@@ -86,6 +93,7 @@ def create(db: Session, data: dict[str, Any], *, project_id: int | None = None) 
     rule = Rule(prompt_template="", sort_order=next_sort_order(db))
     _apply(rule, data)
     rule.project_id = project_id
+    setattr(rule, "_initial_version_name", repo_rule_versions.validate_name(data.get("version_name", "")))
     db.add(rule)
     db.flush()
     return rule
@@ -98,20 +106,24 @@ def update(
     *,
     project_id: int | None = None,
     set_project: bool = False,
+    expected_revision: str | None = None,
 ) -> Rule:
     """全量更新。``sort_order`` 保持不变——改内容不该改列表位置。
 
     ``set_project=False`` 时不动归属，便于「只改内容」的调用方少传参数。
     """
-    _apply(rule, data)
-    if set_project:
-        rule.project_id = project_id
-    db.flush()
-    return rule
+    return repo_rule_versions.write_configuration(
+        db, rule, data, project_id=project_id, set_project=set_project,
+        expected_revision=expected_revision,
+    )
 
 
-def delete(db: Session, rule: Rule) -> None:
-    db.delete(rule)
+def delete(db: Session, rule: Rule, *, expected_revision: str | None = None) -> None:
+    current = repo_rule_versions._current(
+        db, rule, expected_revision=expected_revision, lock=True
+    )
+    repo_rule_versions._claim(db, current)
+    db.delete(current)
     db.flush()
 
 
@@ -121,13 +133,15 @@ def assign_project(
     """批量改归属，返回实际命中的条数。不存在的 id 静默跳过。"""
     if not rule_ids:
         return 0
-    n = (
-        db.query(Rule)
-        .filter(Rule.rule_id.in_(rule_ids))
-        .update({Rule.project_id: project_id}, synchronize_session=False)
-    )
+    rows = list(db.scalars(
+        select(Rule).where(Rule.rule_id.in_(rule_ids)).order_by(Rule.id)
+    ).all())
+    for row in rows:
+        current = repo_rule_versions._current(db, row, lock=True)
+        if current.project_id != project_id:
+            repo_rule_versions._claim(db, current, {"project_id": project_id})
     db.flush()
-    return int(n)
+    return len(rows)
 
 
 def to_rule_cfg(rule: Rule) -> dict[str, Any]:
@@ -148,7 +162,7 @@ def to_rule_cfg(rule: Rule) -> dict[str, Any]:
     if rule.field_defs:
         cfg["field_defs"] = list(rule.field_defs)
     if rule.output_schema:
-        cfg["output_schema"] = rule.output_schema
+        cfg["output_schema"] = deepcopy(rule.output_schema)
     return cfg
 
 
@@ -157,5 +171,13 @@ def to_api_dict(rule: Rule) -> dict[str, Any]:
     out = to_rule_cfg(rule)
     out["project"] = (
         {"key": rule.project.key, "name": rule.project.name} if rule.project else None
+    )
+    latest = next((v for v in rule.versions if v.version == rule.latest_version), None)
+    out.update(
+        revision=repo_rule_versions.revision_token(rule),
+        latest_version=rule.latest_version,
+        default_version=rule.default_version,
+        version_name=latest.name if latest else "",
+        version_count=len(rule.versions),
     )
     return out

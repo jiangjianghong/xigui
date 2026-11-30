@@ -13,19 +13,21 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import logging
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.llm_client import LLMTimeout, LLMUpstreamError
-from app.db import repo_history, repo_rules
+from app.db import repo_history, repo_rules, repo_rule_versions
 from app.db.session import get_db
-from app.rules.field_keys import field_keys_for
+from app.rules.field_keys import RESERVED_FIELD_IDS, field_keys_for
 from app.rules.base import LLMOutputError
 from app.rules.registry import build_rule, should_require_field_name
 from app.schemas.compare import CompareRequest, CompareResponse, Cost
+from app.schemas.versions import VersionNumber
 
 router = APIRouter(tags=["compare"])
 log = logging.getLogger("aicheck.compare")
@@ -59,7 +61,10 @@ def _validate_field_keys(rule_id: str, expected: list[str], got: set[str]) -> No
     response_model_exclude_none=True,
     summary="按指定规则比对若干字段",
 )
-def compare(req: CompareRequest, db: Session = Depends(get_db)) -> CompareResponse:
+def compare(
+    req: CompareRequest, db: Session = Depends(get_db),
+    version: VersionNumber | None = Query(None, description="显式选择规则版本；省略采用固定默认或最新"),
+) -> CompareResponse:
     t0 = time.perf_counter()
     inputs = req.field_inputs()
     log.info("收到比对请求 rule_id=%s fields=%d", req.rule_id, len(inputs))
@@ -71,9 +76,23 @@ def compare(req: CompareRequest, db: Session = Depends(get_db)) -> CompareRespon
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"rule_id 不存在: {req.rule_id}",
         )
-    rule_cfg = repo_rules.to_rule_cfg(rule_row)
+    selected = repo_rule_versions.resolve(db, rule_row, version)
+    # 在调用模型之前完全脱离 ORM，后续覆盖/删除规则或版本不改变在途调用。
+    rule_cfg = {"id": req.rule_id, **deepcopy(selected["config"])}
+    actual_version = selected["version"]
+    version_name = selected["name"]
+    rule_name = rule_cfg.get("name") or ""
+    project_key = rule_row.project.key if rule_row.project else None
+    project_name = rule_row.project.name if rule_row.project else None
+    raw_request = deepcopy(req.model_dump())
 
     expected_keys = field_keys_for(rule_cfg)
+    conflicts = sorted((set(expected_keys) | set(inputs)) & RESERVED_FIELD_IDS)
+    if conflicts:
+        # 不在启动时扫描旧数据；只拒绝实际遇到的冲突，且必须早于模型调用。
+        raise HTTPException(
+            422, f"规则输入字段与接口顶层保留字冲突: {', '.join(conflicts)}"
+        )
     _validate_field_keys(req.rule_id, expected_keys, set(inputs))
     # 校验已保证两者相等,按规则顺序排列
     ordered = [(k, inputs[k]) for k in expected_keys]
@@ -91,7 +110,7 @@ def compare(req: CompareRequest, db: Session = Depends(get_db)) -> CompareRespon
             )
 
     try:
-        rule = build_rule(rule_cfg)
+        rule = build_rule(deepcopy(rule_cfg))
     except ValueError as e:
         # 规则配置写错了(缺 id 等),运维问题,返 500 让人去查 yaml
         log.error("rules.yaml 配置错误: %s", e)
@@ -146,16 +165,20 @@ def compare(req: CompareRequest, db: Session = Depends(get_db)) -> CompareRespon
     try:
         repo_history.add(db, {
             "rule_id": req.rule_id,
-            "rule_name": rule_row.name or "",
+            "rule_name": rule_name,
             "rule_type": rule_cfg.get("rule_type", "judge"),
-            "project_key": rule_row.project.key if rule_row.project else None,
-            "project_name": rule_row.project.name if rule_row.project else None,
+            "rule_version": actual_version,
+            "version_name": version_name,
+            "rule_config_snapshot": deepcopy(rule_cfg),
+            "requested_version": version,
+            "project_key": project_key,
+            "project_name": project_name,
             "fields": [{"key": k, **f.model_dump()} for k, f in ordered],
             "result": res.match,
             "reason": res.reason,
             "time_ms": elapsed_ms,
             "cost": res.usage or {},
-            "raw_request": req.model_dump(),
+            "raw_request": raw_request,
         })
         db.commit()
     except Exception:  # noqa: BLE001
@@ -164,6 +187,7 @@ def compare(req: CompareRequest, db: Session = Depends(get_db)) -> CompareRespon
 
     return CompareResponse(
         rule_id=req.rule_id,
+        rule_version=actual_version,
         rule_type=rule_cfg.get("rule_type", "judge"),
         result=res.match,
         reason=res.reason,

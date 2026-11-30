@@ -17,6 +17,12 @@ from typing import Any
 # 默认字段键的字母后缀:field_a .. field_z
 FIELD_LETTERS = string.ascii_lowercase
 
+# 请求字段会按同名键平铺到响应中，不能与接口元数据共享这些顶层名称。
+# query 参数 version 与请求体不在同一命名空间，仍可作为业务字段。
+RESERVED_FIELD_IDS = frozenset({
+    "rule_id", "rule_version", "rule_type", "result", "reason", "time", "cost",
+})
+
 # 没有 prompt_template 时的最后兜底,避免崩溃。
 # 放在本模块而非 llm_rule,是因为键推导也要读它(缺模板时按它反推出 a/b)。
 FALLBACK_TEMPLATE = (

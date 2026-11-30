@@ -40,6 +40,7 @@ def test_model_config_replace_and_clear_secret(client):
     assert "replacement-secret" not in replaced.text
 
     cfg = replaced.json()["config"]
+    cfg.pop("api_key_configured")  # 响应中的只读提示字段不属于可写模型配置。
     cleared = client.put("/admin/model-config", json={
         "version": replaced.json()["version"], "config": cfg, "api_key_action": "clear",
     })

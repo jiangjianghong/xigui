@@ -31,7 +31,7 @@ def normalize_rule(cfg: dict[str, Any]) -> Any:
     out = CommentedMap()
     # 固定字段顺序,与现有 yaml 视觉一致
     order = [
-        "id", "project", "name", "description", "rule_type", "field_defs",
+        "id", "project", "version_name", "name", "description", "rule_type", "field_defs",
         "require_field_name", "system_prompt", "prompt_template", "output_schema",
     ]
     for key in order:
@@ -57,7 +57,8 @@ _EXPORT_HEADER = """\
 # AI交叉校验 规则导出
 #
 # 导入方式: Web UI「导入」按钮,或 POST /admin/import
-# 导入语义: 项目按 key、规则按 id 合并 upsert——库里有则覆盖,没有则新增;
+# 导入语义: 项目按 key、规则按 id 合并 upsert——规则有变化则追加版本,相同跳过;
+#           新规则从 V1 开始;已有固定默认版本保持。只导出最新配置和名称,不含版本历史。
 #           库里有而本文件没有的,原封不动。因此可以只导入几条规则的片段文件。
 #           任何一条规则校验不过则整体回滚,不会留下导入一半的中间状态。
 #
@@ -71,6 +72,7 @@ _EXPORT_HEADER = """\
 #   project                所属项目的 key。省略即未分组。引用未定义的项目
 #                          会告警并置为未分组,不中断导入
 #   name                   规则名称(仅用于日志/文档)
+#   version_name           最新版本名称,可选。导入时省略则继承已有最新版本名称
 #   description            规则描述(仅用于日志/文档)
 #   field_defs             自定义字段 ID 列表,决定请求体里的字段键。
 #                          省略/为空则用默认的 field_a/field_b/...

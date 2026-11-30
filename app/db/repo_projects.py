@@ -66,9 +66,10 @@ def delete(db: Session, project: Project) -> int:
     SQLite 需要 PRAGMA、在 MySQL 需要引擎支持，显式做一次两边行为一致，
     也才能拿到准确的受影响条数返回给 UI。
     """
-    n = db.query(Rule).filter(Rule.project_id == project.id).update(
-        {Rule.project_id: None}, synchronize_session=False
-    )
+    from app.db import repo_rules
+
+    rule_ids = list(db.scalars(select(Rule.rule_id).where(Rule.project_id == project.id)))
+    n = repo_rules.assign_project(db, rule_ids, None)
     db.delete(project)
     db.flush()
     return int(n)

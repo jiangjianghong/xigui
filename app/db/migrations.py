@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import logging
+from typing import cast
 
-from sqlalchemy import Engine, JSON, inspect, text
+from sqlalchemy import Engine, JSON, Table, inspect, select, text
 from sqlalchemy.exc import OperationalError, ProgrammingError
+from sqlalchemy.orm import Session
+
+from app.db.models import Rule, RuleVersion, rule_config_snapshot
 
 log = logging.getLogger("aicheck.db")
 
@@ -13,9 +17,17 @@ _ADDITIVE_COLUMNS = {
     "rules": {
         "rule_type": "VARCHAR(16) NOT NULL DEFAULT 'judge'",
         "output_schema": "JSON NULL",
+        "revision": "INTEGER NOT NULL DEFAULT 1",
+        "latest_version": "INTEGER NOT NULL DEFAULT 1",
+        "default_version": "INTEGER NULL",
+        "version_seq": "INTEGER NOT NULL DEFAULT 1",
     },
     "compare_history": {
         "rule_type": "VARCHAR(16) NOT NULL DEFAULT 'judge'",
+        "rule_version": "INTEGER NULL",
+        "version_name": "VARCHAR(200) NULL",
+        "rule_config_snapshot": "JSON NULL",
+        "requested_version": "INTEGER NULL",
     },
 }
 
@@ -169,10 +181,43 @@ def _convert_history_result(engine: Engine) -> bool:
     return True
 
 
+def _backfill_rule_versions(engine: Engine) -> None:
+    """Capture current legacy rules once; never invent past execution snapshots."""
+    if not inspect(engine).has_table("rules"):
+        return
+    # migrate_schema is also callable independently from bootstrap/create_all.
+    try:
+        cast(Table, RuleVersion.__table__).create(engine, checkfirst=True)
+    except (OperationalError, ProgrammingError):
+        if not inspect(engine).has_table("rule_versions"):
+            raise
+    missing = ~select(RuleVersion.rule_pk).where(RuleVersion.rule_pk == Rule.id).exists()
+    with Session(engine, autoflush=False) as db:
+        if engine.dialect.name == "sqlite":
+            # Acquire the SQLite writer reservation before creating a read
+            # snapshot, so concurrent startup cannot both insert legacy V1.
+            db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        rules = list(db.scalars(select(Rule).where(missing).order_by(Rule.id).with_for_update()))
+        for rule in rules:
+            # Recheck under the parent-row lock for concurrent startup on MySQL.
+            if db.scalar(
+                select(RuleVersion.version).where(RuleVersion.rule_pk == rule.id).with_for_update()
+            ) is not None:
+                continue
+            db.add(RuleVersion(rule_pk=rule.id, version=1, name="", config=rule_config_snapshot(rule)))
+            rule.latest_version = 1
+            rule.version_seq = 1
+            rule.default_version = None
+        db.commit()
+    if rules:
+        log.info("数据库迁移：已为 %d 条旧规则初始化 V1", len(rules))
+
+
 def migrate_schema(engine: Engine) -> None:
-    """Add the custom-output fields missing from an existing database."""
+    """Apply additive upgrades and initialize each legacy rule's V1 once."""
     for table, columns in _ADDITIVE_COLUMNS.items():
         for column, definition in columns.items():
             _add_column_if_missing(engine, table, column, definition)
     _convert_history_result(engine)
+    _backfill_rule_versions(engine)
 

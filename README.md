@@ -7,10 +7,10 @@
 后端在第一阶段用多模态模型从原始文件(可研批复、初设批复、项目纳入实施方案说明、削绩情况说明、地方财政资金承诺函等)抽取字段,存入数据库后,调用本服务的 `POST /compare` 接口:
 
 - 输入:规则 ID + 平铺的字段键 `{rule_id, field_a: {name?, value}, field_b: {...}}`。键名由规则的 `field_defs` 决定,未配则是 `field_a`/`field_b`/...
-- 处理:按规则配的 `prompt_template` 调 LLM 做比对
-- 输出:`{rule_id, rule_type, result, reason, time, cost}`。判断规则的 `result` 是布尔值；custom 规则的 `result` 是纯文本字符串或结构化 JSON。
+- 处理:按实际选中的规则版本及其 `prompt_template` 调 LLM 做比对；可用 `POST /compare?version=2` 临时指定版本
+- 输出:`{rule_id, rule_version, rule_type, result, reason, time, cost, <平铺字段>}`。`rule_version` 是实际执行的整数版本；判断规则的 `result` 是布尔值，custom 规则返回纯文本字符串或结构化 JSON。
 
-**所有规则都走 LLM**,判定边界由规则的 `prompt_template` 用自然语言描述。规则存在 **MySQL** 里,通过 Web UI 或接口增删改,**改完立即生效**(每次请求实时读库,没有缓存)。`config/rules.yaml` 已降级为**导入导出的载体格式**——直接编辑它不会生效。
+**所有规则都走 LLM**,判定边界由规则的 `prompt_template` 用自然语言描述。规则存在 **MySQL** 里，通过 Web UI 或接口增删改，每条规则分别维护 V1、V2 等配置版本。请求按“显式 `?version` → 固定默认版本 → 最新版”选版，每次请求实时读库。`config/rules.yaml` 已降级为**导入导出的载体格式**——直接编辑它不会生效。
 
 规则可归属到**项目**,便于按项目类型分组管理;未分组也是合法状态。
 
@@ -54,7 +54,7 @@ make build && make up && make logs
 规则、项目、比对历史都存在 MySQL。启动时会**自动建库建表**(`CREATE DATABASE IF NOT EXISTS` + 建表),因此:
 
 - 应用账号需要 `CREATE` 权限;若不便授权,把 `docs/schema.sql` 交给 DBA 手工执行即可
-- 服务启动时会检测并补齐判断/custom 功能所需的字段；已有历史 `result` 会迁移为 JSON，保留原有 true/false 值
+- 服务启动时会检测并补齐判断/custom 与规则版本功能所需字段，幂等地把旧规则当前配置补为 V1；已有历史 `result` 迁移为 JSON，版本、版本名和配置快照仍为 `null`，不推测旧请求使用的配置
 - 已有数据库账号需要 `ALTER` 权限才能自动升级；新建数据库仍由 ORM 自动建表。手工升级 SQL 仅作为启动迁移失败时的参考
 
 首次启动且 `rules` 表为空时,会自动从 `config/rules.yaml` 导入一次(日志里能看到"首次启动,从 ... 导入 N 条规则")。限定"表为空"才导,是为了避免删光规则后重启又全部长回来。也可手工重跑:
@@ -87,7 +87,7 @@ curl -X POST http://localhost:6549/compare \
   -d '{"rule_id":"R001",
        "field_a":{"name":"项目代码","value":"  2024-001 "},
        "field_b":{"name":"项目代码","value":"2024-001"}}'
-# {"rule_id":"R001","rule_type":"judge","result":true,"reason":"两个项目代码一致","time":312,
+# {"rule_id":"R001","rule_version":1,"rule_type":"judge","result":true,"reason":"两个项目代码一致","time":312,
 #  "cost":{"prompt_tokens":156,"completion_tokens":12,"total_tokens":168},
 #  "field_a":{"name":"项目代码","value":"  2024-001 "},
 #  "field_b":{"name":"项目代码","value":"2024-001"}}
@@ -107,9 +107,19 @@ curl -X POST http://localhost:6549/compare \
 
 所有规则统一为 LLM 规则,字段:`id` / `name` / `description` / `rule_type` / `prompt_template` / `system_prompt` / `require_field_name` / `field_defs` / `output_schema` / `project` 等。`rule_type` 为 `judge` 时返回布尔结论；为 `custom` 时返回纯文本或按 `output_schema` 校验的 JSON。规则真源是 **MySQL**,新增规则**不需改代码**:
 
-- **Web UI**(推荐):打开 `http://localhost:6549/ui/`,在"规则管理"页点"新增规则",填好字段保存即刻生效。每个字段下方都有用法说明。
-- **导入 yaml**:UI 右上角「导入」上传 yaml,按 `id` **合并 upsert**——库里有则覆盖、没有则新增,库里有而文件没有的原封不动。因此可以只导入几条规则的片段文件。任何一条校验不过则**整体回滚**,不会留下导入一半的状态。
-- **导出 yaml**:「导出」按当前项目筛选导出,可用于备份或跨环境迁移。导出→导入可完整还原(含项目归属)。
+- **Web UI**(推荐):打开 `http://localhost:6549/ui/`，新增规则创建 V1；编辑时可追加版本或覆盖指定版本，也可查看版本、改版本名、设置默认版本和比较差异。固定默认版本后，追加新版不会自动切换默认调用。
+- **导入 yaml**:UI 右上角「导入」按 `id` **合并 upsert**——新规则创建 V1，已存在规则的配置或版本名有变化时追加版本，相同则跳过；文件外规则保持原样，固定默认版本保持不变。任何一条校验不过则**整体回滚**。
+- **导出 yaml**:按当前项目筛选导出**最新版配置、最新版名称与项目归属**，用于配置交换；不会导出版本链、固定默认版本或并发令牌，不能作为完整版本库备份。
+
+### 规则版本
+
+入版字段为 `name`、`description`、`rule_type`、`field_defs`、`require_field_name`、`system_prompt`、`prompt_template`、`output_schema`；业务 `id`、项目和排序是全局信息。版本号在每条规则内递增，删除版本后不复用。最新版和已固定的默认版本不可删除。
+
+保存时省略 `version` 会追加版本；请求体带 `"version": 2` 则覆盖 V2。配置和版本名称都未变时不生成版本。`version_name` 最多 200 字，省略时继承目标版本名称；独立修改版本名称使用 PATCH，不追加版本。写请求可携带读取到的 `X-Rule-Revision`，并发冲突返回 409；旧调用方不传仍可写。
+
+`field_defs` 的顶层字段键不得为 `rule_id`、`rule_version`、`rule_type`、`result`、`reason`、`time`、`cost`。请求体中的动态字段 `version` 仍可使用；`output_schema.properties` 内的嵌套属性不受该保留字限制。
+
+详见 [规则版本操作与接口示例](docs/rule-versions.md) 和 [接口文档](api.md)。
 
 > 直接编辑 `config/rules.yaml` **不再自动生效**,必须走导入。`POST /admin/reload-rules` 已降级为空操作(仅返回当前规则条数),端点保留是为了不让既有运维脚本突然 404。
 

@@ -19,7 +19,7 @@ def test_ensure_tables_creates_all():
     engine = create_engine("sqlite://")
     bootstrap.ensure_tables(engine)
     assert set(inspect(engine).get_table_names()) == {
-        "projects", "rules", "compare_history"
+        "projects", "rules", "rule_versions", "compare_history"
     }
 
 
@@ -29,7 +29,7 @@ def test_ensure_tables_is_idempotent():
     bootstrap.ensure_tables(engine)
     bootstrap.ensure_tables(engine)
     assert set(inspect(engine).get_table_names()) == {
-        "projects", "rules", "compare_history"
+        "projects", "rules", "rule_versions", "compare_history"
     }
 
 
@@ -220,5 +220,5 @@ def test_bootstrap_database_uses_given_engine(monkeypatch):
     assert result is engine
     assert calls == ["db"]
     assert set(inspect(engine).get_table_names()) == {
-        "projects", "rules", "compare_history"
+        "projects", "rules", "rule_versions", "compare_history"
     }

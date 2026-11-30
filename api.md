@@ -10,6 +10,7 @@
 - 数据格式：JSON
 - 鉴权：管理员会话、有效程序 API Key 或命中 IP 白名单均可访问全部接口和文档。程序请求携带 `Authorization: Bearer xj_...`。完整权限及登录/密钥管理 API 见 [鉴权文档](docs/authentication.md)。
 - 使用管理员 Cookie 的修改请求与登录请求需带 `X-Requested-With: XMLHttpRequest`；Key/IP 调用不依赖此请求头。不开放跨域 CORS。
+- 规则写操作可携带 `X-Rule-Revision: <最近读取的 revision>` 做并发保护；令牌过期返回 409 且不写入。不传保留旧调用兼容。`revision` 是不透明令牌，与配置版本号无关。
 
 ## 接口列表
 
@@ -41,6 +42,8 @@
 - 路径：`/compare`
 - 描述：根据 `rule_id` 对一个或多个字段做比对，返回布尔结果 + 中文理由 + 耗时 + token 成本。
 
+Query 参数：`version` 为可选正整数，例如 `POST /compare?version=2`。选择顺序为显式 query 版本 → 规则固定的 `default_version` → `latest_version`。临时选版不改变规则默认值。字段集合、名称必填、规则类型与输出结构均以实际选中的版本为准；非法版本返回 422，不存在返回 404，均不调用 LLM。
+
 请求体：
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -56,6 +59,8 @@
 - 规则配了 `field_defs: [keyan_name, zixun_name]` → 键就是这两个 ID，此时传 `field_a` 会返 422
 
 请求键必须与规则的键集合**完全相等**：少传、多传、拼错都返 422，`detail` 里会指名缺哪个/多哪个。
+
+顶层字段 ID 禁止 `rule_id`、`rule_version`、`rule_type`、`result`、`reason`、`time`、`cost`，因为成功响应与输入字段共享平铺命名空间。`version` 仍可作为普通动态字段，值必须是 `{name?, value}` 对象；它不负责选版。`output_schema.properties` 里的嵌套属性不受此保留字限制。
 
 请求示例：
 
@@ -86,6 +91,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `rule_id` | string | 回显传入的规则 ID |
+| `rule_version` | int | 本次实际执行的规则版本，按每条规则独立编号 |
 | `rule_type` | string | `judge` 或 `custom` |
 | `result` | bool \| string \| object | 判断规则返回布尔值；custom 规则返回字符串或 JSON 对象 |
 | `reason` | string | 简短、可核验的中文理由(由 LLM 给出) |
@@ -100,6 +106,7 @@
 ```json
 {
   "rule_id": "cross_rule_01",
+  "rule_version": 1,
   "rule_type": "judge",
   "result": true,
   "reason": "1.2亿等于12000万元",
@@ -145,6 +152,8 @@ curl -X POST http://localhost:6549/compare -H "Content-Type: application/json" \
 | 422 | 规则要求 name 必填但缺失 | `{"detail":"rule cross_rule_XX 要求 field_a.name 必填"}` |
 | 422 | 写规则时 `field_defs` 元素非法 | `{"detail":"field_defs 元素非法: '建设单位A'..."}` |
 | 404 | `rule_id` 不存在 | `{"detail":"rule_id 不存在: cross_rule_XX"}` |
+| 404 | 指定版本不存在 | `{"detail":"版本 V2 不存在"}` |
+| 422 | `version` 不是合法正整数，或旧配置字段撞顶层保留字 | `{"detail": ...}` |
 | 500 | 规则配置错误(如 prompt 模板占位符与字段键不匹配) / 其他未捕获异常 | `{"detail":"..."}` |
 | 502 | LLM 上游错误(鉴权/网络) | `{"detail":"LLM 上游错误: ..."}` |
 | 502 | custom 输出不是合法 JSON、缺少字段或不符合输出结构 | `{"detail":"LLM 输出格式无效: ..."}` |
@@ -188,10 +197,10 @@ curl -X POST http://localhost:6549/compare -H "Content-Type: application/json" \
 | `GET` | `/admin/rules` | 列出全部规则,返回 `{count, rules: [...]}`。支持 `?project=<key>` 按项目筛选、`?project=__none__` 只看未分组 |
 | `GET` | `/admin/rules/{id}` | 按 id 查询单条规则 |
 | `POST` | `/admin/rules` | 新增。id 冲突返 422;`project` 引用不存在的项目返 422 |
-| `PUT` | `/admin/rules/{id}` | 全量替换。支持 rename（body.id 可以与 URL 中的 id 不同，但新 id 不能与已有规则冲突） |
+| `PUT` | `/admin/rules/{id}` | 全量配置保存。默认有变化时追加版本；body 整数 `version:N` 则覆盖 VN。支持 rename（body.id 可以与 URL 中的 id 不同，但新 id 不能与已有规则冲突） |
 | `DELETE` | `/admin/rules/{id}` | 删除 |
 
-规则存在 MySQL，写操作**立即生效**(下一次 `/compare` 就是新规则)。`rules_loaded` 字段保留，值为库中规则总数。
+规则存在 MySQL，写操作完成后立即可读取。默认调用跟随最新版时，追加新版后下一次 `/compare` 使用新版；已固定默认版时保持固定版本。`rules_loaded` 字段保留，值为库中规则总数。
 
 每条规则的响应都带嵌套 `project`，未分组时为 `null`。旧规则缺少 `rule_type` 时按 `judge` 处理：
 
@@ -204,7 +213,12 @@ curl -X POST http://localhost:6549/compare -H "Content-Type: application/json" \
   "require_field_name": false,
   "system_prompt": "...",
   "prompt_template": "...",
-  "project": { "key": "zhengfu_touzi", "name": "政府投资项目" }
+  "project": { "key": "zhengfu_touzi", "name": "政府投资项目" },
+  "revision": "opaque-token",
+  "latest_version": 2,
+  "default_version": null,
+  "version_name": "候选版本",
+  "version_count": 2
 }
 ```
 
@@ -217,11 +231,13 @@ curl -X POST http://localhost:6549/compare -H "Content-Type: application/json" \
 | `name` | string | 否 | 中文规则名（用于日志/展示） |
 | `description` | string | 否 | 规则描述，仅文档用 |
 | `rule_type` | string | 否 | `judge`(默认)返回布尔值；`custom` 返回自定义内容 |
-| `field_defs` | list[string] | 否 | 自定义字段 ID 列表，元素即请求体里的字段键。不写/为空则用 `field_a`/`field_b`/…。元素须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、规则内不重复、不得为 `rule_id` |
+| `field_defs` | list[string] | 否 | 自定义字段 ID 列表，元素即请求体里的字段键。不写/为空则用 `field_a`/`field_b`/…。元素须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、规则内不重复，且不撞七个顶层保留字（见「2. 规则比对」） |
 | `require_field_name` | bool | 否 | 是否要求请求里每个 `field.name` 都必填。默认 `false` |
 | `system_prompt` | string | 否 | LLM 系统提示。留空则不向模型发送 system 消息 |
 | `prompt_template` | string | 是 | prompt 模板，占位符与字段键同名：`{field_a}` 或 `{keyan_name}`，加 `_name` 后缀引用字段名 |
 | `output_schema` | object | 否 | 仅 custom 规则可配置。省略时 `result` 为纯文本；提供 JSON Schema 时 `result` 为符合该结构的对象。系统会自动追加格式要求 |
+| `version` | int | 否 | 仅 PUT：覆盖已有版本的正整数编号；省略则有变化时追加。POST 创建不接受此选择器 |
+| `version_name` | string | 否 | 最长 200 字符的版本名称，可为空；追加省略继承最新版名，覆盖省略继承目标版名，新规则省略为空 |
 
 请求示例：
 
@@ -243,9 +259,32 @@ curl -X POST http://localhost:6549/compare -H "Content-Type: application/json" \
 
 `output_schema` 支持 JSON Schema 的 `object`、`array`、`string`、`number`、`integer`、`boolean`、`null` 类型，以及 `properties`、`required`、`items`、`enum`、`additionalProperties`、`description` 和 `title`。
 
+#### 规则版本与差异
+
+入版字段为 `name/description/rule_type/field_defs/require_field_name/system_prompt/prompt_template/output_schema`；`id`、项目、排序属于全局信息。内部规则主键稳定，业务 ID 改名保留版本链。每条规则从 V1 开始独立递增，删除旧版不复用号码。
+
+PUT 比较完整配置和版本名称：追加时和最新版比较，覆盖时和目标版比较；相同不创建版本。JSON 字典键序不影响相等判断，数组顺序与字符串空白会影响。覆盖旧版不改变 `latest_version`，覆盖最新版同步旧接口的最新字段。创建和更新响应保留旧字段并增加 `rule_version/revision/changed`；`changed` 表示本次保存是否产生任何实际变更，包括全局业务 ID 或项目变更。
+
+| 方法 | 路径 | 请求与返回 |
+| --- | --- | --- |
+| `GET` | `/admin/rules/{id}/versions` | 返回 `{rule_id,revision,latest_version,default_version,versions:[{version,name,created_at,updated_at}]}` |
+| `GET` | `/admin/rules/{id}/versions/{v}` | 返回规则元信息及 `{version,name,created_at,updated_at,config}`；`config` 只含八个完整配置字段 |
+| `PUT` | `/admin/rules/{id}/default-version` | body `{"version":null}` 跟随最新，`{"version":N}` 固定；返回更新后的版本列表 envelope |
+| `PATCH` | `/admin/rules/{id}/versions/{v}/name` | body `{"name":"新名"}`，不追加版本；返回更新后的版本列表 envelope |
+| `DELETE` | `/admin/rules/{id}/versions/{v}` | 返回更新后的版本列表 envelope；最新版或固定默认版不可删除，返回 409 |
+| `GET` | `/admin/rules/{id}/versions/diff?from_version=1&to_version=2` | 比较两个现有版本配置，不调用 LLM |
+
+版本写接口均接受可选 `X-Rule-Revision`，过期返回 409 且不修改任何状态。不传头的旧脚本继续允许写。
+
+差异响应为 `{rule_id,from_version,to_version,from_name,to_name,equal,changes}`。每个变化项含 `field`、`kind: added|removed|changed` 和存在的 `before/after`；真实 `null` 保留，原本不存在的值不输出对应键。提示词项增加 `lines:[{kind:equal|removed|added,text}]`（保留换行）；JSON 项增加 `children:[{path,kind,before?,after?}]`，路径采用 JSON Pointer。版本名称只作标签，不计入配置相等判断。
+
+完整 curl 示例、无变化判断、默认版操作及 UI 流程见 [规则版本文档](docs/rule-versions.md)。
+
 ### 6. 请求历史记录
 
 > 每次 `/compare` 成功后自动记录，支持按规则 ID 过滤；`result=true/false` 仅筛选判断模式记录。
+
+列表增加 `rule_version`、`version_name`、`requested_version`，详情再增加 `rule_config_snapshot`。实际版本、版本名、调用时业务 ID、八配置字段和项目快照都在 LLM 调用前冻结。`requested_version` 只记录 query 显式选择，自动选版为 `null`；旧历史的新增字段都保持 `null`。历史写失败仍返回已经完成的成功比对结果。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -301,7 +340,7 @@ curl -X POST http://localhost:6549/compare -H "Content-Type: application/json" \
 - 方法：`GET`
 - 路径：`/admin/history/{record_id}`
 
-响应：同列表中单条记录格式。
+响应：列表中单条记录字段，加 `rule_config_snapshot: {id, <八个配置字段>}`；旧记录此字段为 `null`。列表不加载完整配置快照。
 
 #### 清空历史记录
 
@@ -418,7 +457,7 @@ curl -X POST http://localhost:6549/admin/rules/unassign \
 
 响应是 `application/x-yaml` 附件,文件名带日期:`rules-YYYYMMDD.yaml`,按项目导出时为 `rules-<key>-YYYYMMDD.yaml`,未分组为 `rules-unassigned-YYYYMMDD.yaml`。
 
-文件顶层含 `projects:` 节点(项目定义)与 `rules:` 节点,每条规则带 `project: <key>`。未分组的规则不写 `project` 键。按项目导出时 `projects:` 只含该项目;导未分组时无 `projects:` 节点。
+文件顶层含 `projects:` 节点(项目定义)与 `rules:` 节点，每条规则带最新版配置、最新版 `version_name` 与当前 `project: <key>`。不导出版本链、`default_version`、`latest_version` 或 `revision`。未分组的规则不写 `project` 键。按项目导出时 `projects:` 只含该项目；导未分组时无 `projects:` 节点。该格式用于配置交换，不是完整版本历史备份。
 
 ```bash
 curl -OJ http://localhost:6549/admin/export
@@ -429,7 +468,7 @@ curl -OJ "http://localhost:6549/admin/export?project=zhengfu_touzi"
 
 #### 导入
 
-**语义是合并 upsert,不是替换**:项目按 `key`、规则按 `id` 比对——库里有则覆盖,没有则新增;**库里有而文件里没有的原封不动**。因此可以只导入含数条规则的片段文件。
+**语义是合并 upsert,不是替换**：项目按 `key`、规则按 `id` 比对——新规则创建 V1；已有规则和最新版配置、版本名比较，有变化才追加版本，相同则跳过。**库里有而文件里没有的原封不动**。省略 `version_name` 时已有规则继承最新版名称，新规则为空。固定默认版本保持不变。因此可以只导入含数条规则的片段文件。
 
 已存在规则的 `sort_order` **不被覆盖**,否则导入片段会打乱现有顺序。
 
@@ -446,7 +485,7 @@ curl -X POST http://localhost:6549/admin/import \
 {
   "status": "ok",
   "projects": { "created": 2, "updated": 1 },
-  "rules":    { "created": 10, "updated": 5 },
+  "rules":    { "created": 10, "updated": 5, "skipped": 3 },
   "warnings": ["规则 cross_rule_09 引用的项目 xxx 未在文件中定义,已置为未分组"]
 }
 ```
@@ -501,7 +540,7 @@ curl -X POST http://localhost:6549/admin/import \
 
 `host` / `port` / `database` / `username` / `password` 五项支持同名大写环境变量覆盖(`MYSQL_HOST` 等)，优先级高于配置文件——生产不想把密码写进文件时用。其余四项只读配置文件。
 
-启动时**自动建库建表并迁移判断/custom 所需字段**：应用账号需要 `CREATE` 权限；升级已有数据库还需要 `ALTER` 权限。迁移会检测缺少的字段后再添加，并将历史布尔结果升级为 JSON。无权限时可参考 `docs/schema.sql` 和 `docs/migrations/2026-11-16-custom-rule-output.sql` 手工升级。
+启动时**自动建库建表并迁移判断/custom 与版本所需字段**：应用账号需要 `CREATE` 权限，升级已有数据库还需要 `ALTER` 权限。迁移检测缺少字段后再添加，把旧规则现有配置幂等补为 V1，并将历史布尔结果升级为 JSON；旧历史的版本、名称、配置快照和显式选版仍为 `null`。不在启动时扫描存量字段保留字，实际使用冲突版时拒绝。完整新库结构见 `docs/schema.sql`；`CREATE TABLE IF NOT EXISTS` 不会替旧表补列。
 
 ### 规则种子 / 导入导出格式 (config/rules.yaml)
 
@@ -515,6 +554,7 @@ curl -X POST http://localhost:6549/admin/import \
 | `project` | string | 所属项目的 `key`。省略即未分组。引用未定义的项目会告警并置为未分组，不中断导入 |
 | `name` | string | 规则名称（仅用于日志/文档） |
 | `description` | string | 规则描述（仅用于日志/文档） |
+| `version_name` | string | 最新版名称，最长 200 字符；只交换最新版配置，不含完整版本状态 |
 | `field_defs` | list[string] | 自定义字段 ID 列表，元素即请求体里的字段键。不写/为空则用 `field_a`/`field_b`/… |
 | `require_field_name` | bool | 是否要求请求里每个 `field.name` 都必填 |
 | `system_prompt` | string | LLM 系统提示 |
@@ -529,6 +569,6 @@ curl -X POST http://localhost:6549/admin/import \
 - JSON 示例中的大括号要写成双重 `{{ }}`，否则 `.format()` 会报错
 
 **改规则的方式**：
-- Web UI 的「规则管理」页增删改，**立即生效**（每次请求实时读库）
+- Web UI 的「规则管理」页保存或覆盖版本；默认调用跟随最新或使用固定版，每次请求实时读库
 - 或用「导入」上传 yaml（按 id 合并 upsert，见「9. 导入导出」）
 - `POST /admin/reload-rules` 已降级为空操作

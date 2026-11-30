@@ -34,6 +34,9 @@
         wrap.appendChild(panel);
 
         function syncLabel() {
+            trigger.disabled = select.disabled;
+            trigger.setAttribute('aria-disabled', String(select.disabled));
+            if (select.disabled) wrap.classList.remove('open');
             const opt = select.options[select.selectedIndex];
             trigger.querySelector('.bio-select-label').textContent = opt ? opt.textContent : '';
             Array.from(panel.children).forEach((el, i) =>
@@ -41,6 +44,7 @@
         }
 
         function setValue(v, fireChange) {
+            if (select.disabled && fireChange) return;
             NATIVE_VALUE.set.call(select, v);
             syncLabel();
             if (fireChange) select.dispatchEvent(new Event('change'));  // 触发 inline onchange
@@ -71,9 +75,10 @@
 
         function close() { wrap.classList.remove('open'); }
 
-        trigger.addEventListener('click', () => wrap.classList.toggle('open'));
+        trigger.addEventListener('click', () => { if (!select.disabled) wrap.classList.toggle('open'); });
         document.addEventListener('click', e => { if (!wrap.contains(e.target)) close(); });
         trigger.addEventListener('keydown', e => {
+            if (select.disabled) return;
             if (e.key === 'Escape') { close(); return; }
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
@@ -83,7 +88,7 @@
             }
         });
 
-        new MutationObserver(rebuild).observe(select, { childList: true });
+        new MutationObserver(rebuild).observe(select, { childList: true, attributes: true, attributeFilter: ['disabled'] });
         rebuild();
     }
 

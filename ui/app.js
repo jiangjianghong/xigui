@@ -21,8 +21,9 @@ function toast(msg, type = 'info') {
     setTimeout(() => el.remove(), 3000);
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, revision) {
     const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (revision !== undefined && revision !== null) opts.headers['X-Rule-Revision'] = String(revision);
     if (body !== undefined) opts.body = JSON.stringify(body);
     const resp = await authFetch(API + path, opts);
     const text = await resp.text();
@@ -74,6 +75,7 @@ async function loadRules() {
         const q = (typeof projectQuery === 'function') ? projectQuery() : '';
         const data = await api('GET', '/admin/rules' + q);
         RULES = data.rules || [];
+        await RuleVersions.primeRules(RULES);
         // 「全部」的计数不能用筛选后的结果，得单独取一次
         if (q) {
             const all = await api('GET', '/admin/rules');
@@ -99,6 +101,7 @@ function renderRules() {
     }
     empty.classList.add('hidden');
     tbody.innerHTML = RULES.map(r => {
+        const jsId = escape(JSON.stringify(r.id));
         const reqBadge = r.require_field_name
             ? '<span class="badge badge-warning">true</span>'
             : '<span class="badge badge-gray">false</span>';
@@ -113,16 +116,19 @@ function renderRules() {
             : '<span class="badge badge-gray">判断</span>';
         const checked = (typeof isSelected === 'function' && isSelected(r.id)) ? 'checked' : '';
         return `<tr class="table-row">
-            <td><input type="checkbox" class="rule-check" data-id="${escape(r.id)}" ${checked} onchange="toggleSelect('${escape(r.id)}', this.checked)"></td>
+            <td><input type="checkbox" class="rule-check" data-id="${escape(r.id)}" ${checked} onchange="toggleSelect(${jsId}, this.checked)"></td>
             <td><code class="font-mono text-brand-700">${escape(r.id)}</code></td>
             <td>${escape(r.name || '')}</td>
             <td>${ruleTypeBadge}</td>
             <td>${projBadge}</td>
             <td>${reqBadge}</td>
             <td>${sysBadge}</td>
+            <td><span class="badge badge-gray" title="列表展示最新配置内容">${escape(RuleVersions.label(r.latest_version || 1, r.version_name))}</span></td>
+            <td>${RuleVersions.defaultControl(r)}</td>
             <td>
-                <button class="btn-ghost" onclick="openEdit('${escape(r.id)}')"><i class="ri-edit-line"></i> 编辑</button>
-                <button class="btn-ghost btn-ghost-danger" onclick="openDel('${escape(r.id)}')"><i class="ri-delete-bin-line"></i> 删除</button>
+                <button class="btn-ghost" onclick="openEdit(${jsId})"><i class="ri-edit-line"></i> 编辑</button>
+                <button class="btn-ghost" onclick="RuleVersions.openHistory(${jsId})"><i class="ri-history-line"></i> 版本管理</button>
+                <button class="btn-ghost btn-ghost-danger" onclick="openDel(${jsId})"><i class="ri-delete-bin-line"></i> 删除</button>
             </td>
         </tr>`;
     }).join('');
@@ -143,10 +149,11 @@ function openCreate() {
     document.getElementById('f-id').disabled = false;
     fillForm({ id: '', name: '', description: '',
                rule_type: 'judge', require_field_name: false, system_prompt: '', prompt_template: '' });
+    RuleVersions.beginCreate();
     document.getElementById('rule-modal').classList.remove('hidden');
 }
 
-async function openEdit(id) {
+async function openEdit(id, options = {}) {
     MODAL_MODE = 'edit';
     MODAL_ORIG_ID = id;
     try {
@@ -154,6 +161,8 @@ async function openEdit(id) {
         document.getElementById('modal-title').textContent = `编辑规则 ${id}`;
         document.getElementById('f-id').disabled = false;  // 允许 rename(下游缓存风险由保存时确认)
         fillForm(rule);
+        await RuleVersions.beginEditor(rule, options.sourceVersion, options.appendOnly);
+        if (options.appendOnly) document.getElementById('modal-title').textContent = `基于旧版新增 · ${id}`;
         document.getElementById('rule-modal').classList.remove('hidden');
     } catch (e) {
         toast('加载规则失败: ' + e.message, 'error');
@@ -211,8 +220,8 @@ function readForm() {
     }
     return {
         id: document.getElementById('f-id').value.trim(),
-        name: document.getElementById('f-name').value.trim(),
-        description: document.getElementById('f-desc').value.trim(),
+        name: document.getElementById('f-name').value,
+        description: document.getElementById('f-desc').value,
         project: (document.getElementById('f-project') || {}).value || null,
         rule_type: ruleType,
         output_schema: outputSchema,
@@ -311,8 +320,8 @@ async function saveRule() {
             toast(`字段 ID "${id}" 非法:须字母或下划线开头,只含字母数字下划线`, 'error');
             return;
         }
-        if (id === 'rule_id') {
-            toast('字段 ID 不能叫 rule_id,它是请求体顶层保留字', 'error');
+        if (RuleVersions.RESERVED_FIELD_KEYS.includes(id)) {
+            toast(`字段 ID 不能叫 ${id}，它是接口保留字`, 'error');
             return;
         }
     }
@@ -340,6 +349,8 @@ async function saveRule() {
         if (!confirm('prompt_template 引用了 {键_name},但 require_field_name 是 false,LLM 将拿到空字符串。确认继续吗?')) return;
     }
 
+    if (!RuleVersions.prepareSave(payload)) return;
+
     // 编辑模式下 id 改了 = rename,提醒下游缓存风险
     if (MODAL_MODE === 'edit' && payload.id !== MODAL_ORIG_ID) {
         if (!confirm(`规则 ID 将从 "${MODAL_ORIG_ID}" 改为 "${payload.id}"。下游若缓存了旧 ID,调用会立即返 404。确认继续吗?`)) return;
@@ -352,13 +363,13 @@ async function saveRule() {
             await api('POST', '/admin/rules', payload);
             toast('规则已创建', 'success');
         } else {
-            await api('PUT', `/admin/rules/${encodeURIComponent(MODAL_ORIG_ID)}`, payload);
-            toast('规则已更新', 'success');
+            const result = await api('PUT', `/admin/rules/${encodeURIComponent(MODAL_ORIG_ID)}`, payload, RuleVersions.editorRevision());
+            toast(result.changed === false ? '配置与版本名称未变更，未写入新版本' : `规则已保存${result.rule_version ? ' · V' + result.rule_version : ''}`, 'success');
         }
         closeModal();
         await loadRules();
     } catch (e) {
-        toast('保存失败: ' + e.message, 'error');
+        RuleVersions.editorError(e);
     } finally {
         btn.disabled = false;
     }
@@ -473,22 +484,27 @@ function insertPlaceholder(text) {
 // ---------------------------------------------------------------------------
 
 let DEL_ID = null;
+let DEL_REVISION = null;
 
 function openDel(id) {
     DEL_ID = id;
+    const rule = RULES.find(item => item.id === id);
+    DEL_REVISION = rule && rule.revision;
     document.getElementById('del-id').textContent = id;
+    document.getElementById('del-version-count').textContent = rule ? String(rule.version_count || 1) : '全部';
     document.getElementById('del-modal').classList.remove('hidden');
 }
 
 function closeDel() {
     DEL_ID = null;
+    DEL_REVISION = null;
     document.getElementById('del-modal').classList.add('hidden');
 }
 
 async function confirmDel() {
     if (!DEL_ID) return;
     try {
-        await api('DELETE', `/admin/rules/${encodeURIComponent(DEL_ID)}`);
+        await api('DELETE', `/admin/rules/${encodeURIComponent(DEL_ID)}`, undefined, DEL_REVISION);
         toast(`规则 ${DEL_ID} 已删除`, 'success');
         closeDel();
         await loadRules();
@@ -510,24 +526,38 @@ function refreshPgRules() {
 }
 
 function currentPgRule() {
-    const id = document.getElementById('pg-rule').value;
-    return RULES.find(r => r.id === id);
+    return RuleVersions.playgroundRule();
 }
 
-function onPgRuleChange() {
-    const r = currentPgRule();
+async function onPgRuleChange() {
+    document.getElementById('pg-version').value = '';
+    await loadPgVersion('');
+}
+
+async function onPgVersionChange() {
+    await loadPgVersion(document.getElementById('pg-version').value);
+}
+
+async function loadPgVersion(requested) {
+    const id = document.getElementById('pg-rule').value;
     const hint = document.getElementById('pg-rule-hint');
     const container = document.getElementById('pg-fields-container');
     const preview = document.getElementById('pg-prompt-preview');
+    const run = document.getElementById('pg-run');
+    run.disabled = true;
+    hint.textContent = id ? '正在加载所选版本…' : '';
+    container.innerHTML = '';
+    preview.textContent = '(选规则后展示)';
+    const r = await RuleVersions.loadPlayground(id, requested);
     if (!r) {
-        hint.textContent = '';
-        container.innerHTML = '';
-        preview.textContent = '(选规则后展示)';
+        if (!id) hint.textContent = '';
         return;
     }
+    run.disabled = false;
     const ruleMode = r.rule_type === 'custom' ? 'custom' : '判断';
     hint.innerHTML = `<span class="badge badge-info">${ruleMode}</span>
         <span class="badge badge-gray">${r.require_field_name ? 'name 必填' : 'name 可省'}</span>
+        <span class="badge badge-gray">${escape(RuleVersions.playgroundLabel())}</span>
         <span class="text-surface-500 ml-1">${escape(r.description || '')}</span>`;
     preview.textContent = `${r.prompt_template || '(空)'}\n\n${outputFormatInstruction(r.rule_type || 'judge', r.output_schema || null)}`;
 
@@ -535,7 +565,7 @@ function onPgRuleChange() {
     const defs = Array.isArray(r.field_defs) && r.field_defs.length ? r.field_defs : null;
     const keys = defs
         ? [...defs]
-        : Array.from({length: inferKeyCount(r.prompt_template) || 2}, (_, i) => `field_${String.fromCharCode(97 + i)}`);
+        : Array.from({length: r.prompt_template ? inferKeyCount(r.prompt_template) : 2}, (_, i) => `field_${String.fromCharCode(97 + i)}`);
     container.innerHTML = keys.map((key) => `
         <div class="card p-3">
             <label class="field-label"><span class="name">${escape(key)}</span>${r.require_field_name ? '<span class="required">*</span>' : ''}</label>
@@ -572,7 +602,7 @@ async function runPlayground() {
 
     try {
         const t0 = performance.now();
-        const data = await api('POST', '/compare', payload);
+        const data = await api('POST', RuleVersions.playgroundPath(), payload);
         const elapsed = Math.round(performance.now() - t0);
         renderPgResult(data, elapsed);
     } catch (e) {
@@ -598,6 +628,7 @@ function renderPgResult(data, browserElapsed) {
         : `<div class="result-card ${cls}"><div class="flex items-center gap-2 mb-2"><i class="${icon} text-xl"></i><span class="font-semibold text-surface-900">${label}</span></div><div class="text-sm text-surface-700 leading-relaxed"><b>理由:</b> ${escape(data.reason)}</div></div>`;
     box.innerHTML = `
         ${resultMarkup}
+        <p class="field-help mt-3">实际执行版本：${Number.isInteger(data.rule_version) ? 'V' + data.rule_version : '未记录版本'}</p>
         <div class="mt-3 grid grid-cols-3 gap-2 text-sm">
             <div class="card p-3"><div class="text-xs text-surface-500">耗时(后端)</div><div class="font-semibold text-surface-900">${data.time} ms</div></div>
             <div class="card p-3"><div class="text-xs text-surface-500">耗时(含网络)</div><div class="font-semibold text-surface-900">${browserElapsed} ms</div></div>
@@ -681,6 +712,7 @@ function renderHistory(data) {
     document.getElementById('history-next').disabled = HISTORY_PAGE >= totalPages - 1;
 
     list.innerHTML = data.items.map(record => {
+        const jsRecordId = escape(JSON.stringify(record.id));
         const isCustom = record.rule_type === 'custom';
         const resultBadge = isCustom
             ? '<span class="badge badge-info">custom</span>'
@@ -699,11 +731,12 @@ function renderHistory(data) {
 
         return `
         <div class="card p-4 history-record" data-id="${escape(record.id)}">
-            <div class="flex items-center justify-between cursor-pointer" onclick="toggleHistoryDetail('${escape(record.id)}')">
+            <div class="flex items-center justify-between cursor-pointer" onclick="toggleHistoryDetail(${jsRecordId})">
                 <div class="flex items-center gap-3">
                     ${resultBadge}
                     <code class="font-mono text-sm text-brand-700">${escape(record.rule_id)}</code>
                     <span class="text-sm text-surface-600">${escape(record.rule_name || '')}</span>
+                    <span class="badge badge-gray">${escape(RuleVersions.actualVersionLabel(record))}</span>
                 </div>
                 <div class="flex items-center gap-4 text-sm text-surface-500">
                     <span title="请求时间"><i class="ri-time-line mr-1"></i>${createdAt}</span>
@@ -713,6 +746,7 @@ function renderHistory(data) {
                 </div>
             </div>
             <div class="history-detail hidden mt-4 pt-4 border-t border-surface-200">
+                <div class="flex items-center justify-between gap-3 mb-4 flex-wrap"><p class="field-help">请求选版：${Number.isInteger(record.requested_version) ? 'V' + record.requested_version : '使用规则默认版本'}</p><button type="button" class="btn-outline" onclick="RuleVersions.showHistorySnapshot(${jsRecordId},this)">查看配置快照</button></div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                     <div>
                         <div class="text-xs text-surface-500 mb-1">判断理由</div>
@@ -751,7 +785,7 @@ function renderHistory(data) {
 }
 
 function toggleHistoryDetail(id) {
-    const record = document.querySelector(`.history-record[data-id="${id}"]`);
+    const record = [...document.querySelectorAll('.history-record')].find(item => item.dataset.id === id);
     if (!record) return;
     const detail = record.querySelector('.history-detail');
     const arrow = record.querySelector('.history-arrow');

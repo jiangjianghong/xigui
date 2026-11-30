@@ -36,6 +36,7 @@ from app.core.logging import setup_logging
 from app.core.auth import AuthMiddleware, admin_auth
 from app.core.access_control import initialize_auth
 from app.schemas.security import PASSWORD_LENGTH_MESSAGE
+from app.db.repo_rule_versions import VersionError
 
 # Configure handlers during lifespan, after test/deployment configuration is selected.
 # Importing the application must not read deployment credentials.
@@ -90,6 +91,11 @@ app = FastAPI(
     ),
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(VersionError)
+def _rule_version_error(_request: Request, exc: VersionError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 @app.exception_handler(RequestValidationError)

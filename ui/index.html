@@ -232,6 +232,37 @@
         /* 规则名是唯一该吸收剩余宽度的列,允许它换行 */
         #rules-table th:nth-child(3), #rules-table td:nth-child(3) { white-space: normal; min-width: 132px; }
         #rules-table { min-width: 820px; }
+        #rules-table { min-width: 1180px; }
+        .version-default-select { min-width: 180px; max-width: 250px; }
+        .modal.version-management-modal { max-width: 1100px; }
+        .version-management-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
+        .version-sidebar { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
+        .version-list-item { text-align: left; padding: 12px; min-height: 44px; border: 1px solid var(--bio-pale); border-radius: 8px; color: var(--bio-dark); overflow-wrap: anywhere; background: white; }
+        .version-list-item.active { border-color: var(--bio-dark); background: var(--bio-pale); }
+        .version-list-badges { display: flex; gap: 6px; margin-top: 6px; }
+        .version-preview, .version-preview > *, .version-compare { min-width: 0; }
+        .version-name-row { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+        .version-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        .version-json { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+        .version-compare { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--bio-pale); }
+        .version-compare-controls { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 8px; margin: 12px 0; align-items: end; }
+        .version-change { margin: 14px 0; }
+        .version-diff-pair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px; }
+        .version-diff-pair pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; }
+        .version-json-change { margin: 10px 0; overflow-wrap: anywhere; }
+        .version-diff-lines { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 400px; overflow: auto; }
+        .version-diff-line { display: block; min-height: 1.5em; }
+        .version-diff-ending { opacity: .65; font-size: .85em; }
+        .version-diff-added { color: #215c38; background: #edf7ef; }
+        .version-diff-removed { color: #873b32; background: #fff0ed; }
+        .version-conflict { color: var(--error); font-size: 13px; margin: 10px 0; }
+        @media (max-width: 640px) {
+            .version-management-grid { grid-template-columns: minmax(0,1fr); }
+            .version-sidebar { max-height: 180px; }
+            .version-name-row, .version-compare-controls, .version-diff-pair { grid-template-columns: minmax(0,1fr); }
+            .version-management-modal { padding: 18px; }
+            .version-actions button, .version-name-row button { min-height: 44px; }
+        }
 
         /* ===== 徽章:全部走土系/绿系低饱和 ===== */
         .badge { padding: 3px 10px; border-radius: 50px; font-size: 12px; font-weight: 600; display: inline-block; }
@@ -506,6 +537,8 @@
                                     <th>项目</th>
                                     <th>name 必填</th>
                                     <th>system_prompt</th>
+                                    <th>最新版本</th>
+                                    <th>默认执行版本</th>
                                     <th>操作</th>
                                 </tr>
                             </thead>
@@ -547,11 +580,13 @@
                     <label class="field-label"><span class="name">规则</span></label>
                     <select id="pg-rule" class="input" onchange="onPgRuleChange()"></select>
                     <p id="pg-rule-hint" class="field-help mt-2"></p>
+                    <label class="field-label mt-3" for="pg-version"><span class="name">执行版本</span></label>
+                    <select id="pg-version" class="input" onchange="onPgVersionChange()" disabled><option value="">使用规则默认版本</option></select>
 
                     <div id="pg-fields-container" class="mt-4 space-y-3"></div>
 
                     <div class="mt-5 flex gap-2">
-                        <button class="btn-primary" onclick="runPlayground()">
+                        <button id="pg-run" class="btn-primary" onclick="runPlayground()" disabled>
                             <i class="ri-play-line mr-1"></i> 试跑
                         </button>
                     </div>
@@ -698,6 +733,18 @@
             </div>
 
             <div class="space-y-4">
+                <div class="border-b border-surface-200 pb-4">
+                    <div id="f-version-existing" class="hidden">
+                        <label class="field-label" for="f-version-source"><span class="name">载入配置版本</span></label>
+                        <select id="f-version-source" class="input" onchange="RuleVersions.onEditorSourceChange(this.value)"></select>
+                        <label class="field-label mt-3" for="f-version-mode"><span class="name">保存方式</span></label>
+                        <select id="f-version-mode" class="input"><option value="append">新增版本（保留全部已有版本）</option><option value="overwrite">覆盖所载入版本（不可恢复）</option></select>
+                        <p id="f-version-note" class="field-help mt-2"></p>
+                    </div>
+                    <label class="field-label mt-3" for="f-version-name"><span class="name">版本名称（可选）</span></label>
+                    <input id="f-version-name" class="input" maxlength="200" placeholder="可留空，最多 200 个字符">
+                    <p id="f-version-error" class="version-conflict hidden" role="alert"></p>
+                </div>
                 <!-- id -->
                 <div>
                     <div class="field-label"><span class="name">id</span><span class="required">*</span></div>
@@ -885,7 +932,7 @@
     <div id="del-modal" class="modal-overlay hidden">
         <div class="modal" style="max-width: 420px;">
             <h3 class="text-lg font-bold text-surface-900 mb-2">确认删除?</h3>
-            <p class="text-sm text-surface-600 mb-5">将删除规则 <code id="del-id" class="font-mono" style="color: var(--error);"></code>。该操作不可撤销,且下游对此 ID 的调用将立即返 404。</p>
+            <p class="text-sm text-surface-600 mb-5">将删除规则 <code id="del-id" class="font-mono" style="color: var(--error);"></code> 及其 <b id="del-version-count"></b> 个配置版本。该操作不可撤销,且下游对此 ID 的调用将立即返 404。已保存的请求快照保留。</p>
             <div class="flex justify-end gap-2">
                 <button class="btn-outline" onclick="closeDel()">取消</button>
                 <button class="btn-danger" onclick="confirmDel()">确认删除</button>
@@ -893,9 +940,22 @@
         </div>
     </div>
 
+    <div id="versions-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="versions-title" onclick="if(event.target===this)RuleVersions.closeHistory()">
+        <div class="modal version-management-modal">
+            <div class="flex items-center justify-between gap-3 mb-4"><h3 id="versions-title" class="text-lg font-bold text-surface-900">版本管理</h3><button id="versions-close" class="btn-ghost" onclick="RuleVersions.closeHistory()" aria-label="关闭版本管理"><i class="ri-close-line text-xl"></i></button></div>
+            <p id="versions-error" class="version-conflict hidden" role="alert"></p>
+            <div class="version-management-grid"><nav id="versions-list" class="version-sidebar" aria-label="配置版本"></nav><div class="version-preview"><div id="versions-preview"></div>
+                <details class="version-compare"><summary class="text-sm font-semibold cursor-pointer">对比两个版本</summary><div class="version-compare-controls"><label><span class="field-help">对比前</span><select id="versions-diff-from" class="input"></select></label><label><span class="field-help">对比后</span><select id="versions-diff-to" class="input"></select></label><button type="button" class="btn-outline" onclick="RuleVersions.compare()">对比配置</button></div><p class="field-help">左侧为对比前，右侧为对比后；提示词以 + / − 标记逐行变化。</p><div id="versions-diff-result" aria-live="polite"></div></details>
+            </div></div>
+        </div>
+    </div>
+    <div id="request-snapshot-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="snapshot-title" onclick="if(event.target===this)RuleVersions.closeSnapshot()">
+        <div class="modal"><div class="flex items-center justify-between gap-3 mb-4"><h3 id="snapshot-title" class="text-lg font-bold text-surface-900">请求配置快照</h3><button id="snapshot-close" class="btn-ghost" onclick="RuleVersions.closeSnapshot()" aria-label="关闭配置快照"><i class="ri-close-line text-xl"></i></button></div><p id="snapshot-meta" class="field-help mb-3"></p><pre id="snapshot-config" class="code-block version-json" tabindex="0"></pre></div>
+    </div>
     <div id="toast-area"></div>
 
     <script src="schema-builder.js"></script>
+    <script src="rule-versions.js"></script>
     <script src="app.js"></script>
     <script src="projects.js"></script>
     <script src="access.js"></script>

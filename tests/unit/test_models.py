@@ -12,7 +12,7 @@ def test_tables_created_on_sqlite():
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
     names = set(inspect(engine).get_table_names())
-    assert names == {"projects", "rules", "compare_history"}
+    assert names == {"projects", "rules", "rule_versions", "compare_history"}
 
 
 def test_autoincrement_works_on_sqlite():

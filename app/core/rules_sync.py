@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.rules_io import dump_bundle, parse_bundle
-from app.db import repo_projects, repo_rules
+from app.db import repo_projects, repo_rules, repo_rule_versions
 from app.schemas.rules import ProjectIn, RuleIn
 
 log = logging.getLogger("aicheck.rules_sync")
@@ -33,6 +33,7 @@ class ImportResult:
     projects_updated: int = 0
     rules_created: int = 0
     rules_updated: int = 0
+    rules_skipped: int = 0
     warnings: list[str] = field(default_factory=list)
 
     def to_api_dict(self) -> dict[str, Any]:
@@ -45,6 +46,7 @@ class ImportResult:
             "rules": {
                 "created": self.rules_created,
                 "updated": self.rules_updated,
+                "skipped": self.rules_skipped,
             },
             "warnings": self.warnings,
         }
@@ -68,6 +70,10 @@ def _validate(
 
     rules: list[RuleIn] = []
     for i, raw_r in enumerate(raw_rules, start=1):
+        if raw_r.get("version") is not None:
+            raise BundleValidationError(
+                f"第 {i} 条规则不能通过导入指定覆盖版本；导入仅追加新版本"
+            )
         try:
             rules.append(RuleIn(**raw_r))
         except (ValidationError, TypeError) as e:
@@ -103,8 +109,10 @@ def import_bundle(db: Session, text: str) -> ImportResult:
 
     # 规则按 id upsert
     for r in rules:
-        data = r.model_dump(exclude_none=True)
+        data = r.model_dump()
         data.pop("project", None)
+        if "version_name" not in r.model_fields_set:
+            data.pop("version_name", None)
 
         project_id: int | None = None
         if r.project:
@@ -121,10 +129,15 @@ def import_bundle(db: Session, text: str) -> ImportResult:
             repo_rules.create(db, data, project_id=project_id)
             res.rules_created += 1
         else:
+            existing_rule = repo_rule_versions._current(db, existing_rule, lock=True)
+            previous_revision = existing_rule.revision
             repo_rules.update(
                 db, existing_rule, data, project_id=project_id, set_project=True
             )
-            res.rules_updated += 1
+            if existing_rule.revision == previous_revision:
+                res.rules_skipped += 1
+            else:
+                res.rules_updated += 1
 
     log.info(
         "导入完成 项目 +%d/~%d 规则 +%d/~%d 警告 %d",
@@ -158,6 +171,7 @@ def export_bundle(
     rule_dicts = []
     for r in rules:
         d = repo_rules.to_rule_cfg(r)
+        d["version_name"] = repo_rules.to_api_dict(r)["version_name"]
         if r.project is not None:
             d = {
                 "id": d["id"],

@@ -38,7 +38,7 @@ def test_import_creates_everything(client):
     assert resp.status_code == 200
     body = resp.json()
     assert body["projects"] == {"created": 1, "updated": 0}
-    assert body["rules"] == {"created": 2, "updated": 0}
+    assert body["rules"] == {"created": 2, "updated": 0, "skipped": 0}
     assert body["warnings"] == []
 
     assert client.get("/admin/rules").json()["count"] == 2
@@ -54,10 +54,10 @@ def test_import_is_merge_not_replace(client, db):
     assert client.get("/admin/rules").json()["count"] == 3
 
 
-def test_import_second_time_updates(client):
+def test_import_second_time_skips_unchanged_rules(client):
     _upload(client, BUNDLE)
     body = _upload(client, BUNDLE).json()
-    assert body["rules"] == {"created": 0, "updated": 2}
+    assert body["rules"] == {"created": 0, "updated": 0, "skipped": 2}
 
 
 def test_import_undefined_project_warns(client):

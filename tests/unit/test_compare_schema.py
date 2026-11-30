@@ -70,7 +70,7 @@ def test_field_inputs_preserves_request_order():
 
 def test_response_carries_dynamic_keys():
     resp = CompareResponse(
-        rule_id="R001", result=True, reason="一致", time=12, cost=Cost(),
+        rule_id="R001", rule_version=1, result=True, reason="一致", time=12, cost=Cost(),
         fields={"field_a": FieldInput(value="v1")},
     )
     dumped = resp.model_dump()
@@ -80,7 +80,7 @@ def test_response_carries_dynamic_keys():
 
 def test_response_omits_absent_keys():
     resp = CompareResponse(
-        rule_id="R001", result=True, reason="一致", time=1, cost=Cost(),
+        rule_id="R001", rule_version=1, result=True, reason="一致", time=1, cost=Cost(),
         fields={"field_a": FieldInput(value="v1")},
     )
     assert "field_b" not in resp.model_dump()

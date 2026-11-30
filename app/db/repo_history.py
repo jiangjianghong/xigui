@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.db.models import CompareHistory
 
@@ -19,6 +19,10 @@ def add(db: Session, record: dict[str, Any]) -> str:
         rule_id=record.get("rule_id", ""),
         rule_name=record.get("rule_name") or "",
         rule_type=record.get("rule_type") or "judge",
+        rule_version=record.get("rule_version"),
+        version_name=record.get("version_name"),
+        rule_config_snapshot=record.get("rule_config_snapshot"),
+        requested_version=record.get("requested_version"),
         project_key=record.get("project_key"),
         project_name=record.get("project_name"),
         fields=record.get("fields") or [],
@@ -50,14 +54,14 @@ def list_records(
     limit: int = 50,
     offset: int = 0,
 ) -> dict[str, Any]:
-    stmt = select(CompareHistory)
+    stmt = select(CompareHistory).options(defer(CompareHistory.rule_config_snapshot))
     count_stmt = select(func.count(CompareHistory.id))
     if rule_id is not None:
         stmt = stmt.where(CompareHistory.rule_id == rule_id)
         count_stmt = count_stmt.where(CompareHistory.rule_id == rule_id)
     if result is not None:
         dialect = db.get_bind().dialect.name
-        result_expr = func.json_extract(CompareHistory.result, "$")
+        result_expr: Any = func.json_extract(CompareHistory.result, "$")
         if dialect == "mysql":
             result_expr = func.json_unquote(result_expr)
             expected: Any = "true" if result else "false"
@@ -76,7 +80,7 @@ def list_records(
     rows = db.scalars(
         stmt.order_by(CompareHistory.id.desc()).limit(limit).offset(offset)
     ).all()
-    return {"total": total, "items": [to_api_dict(r) for r in rows]}
+    return {"total": total, "items": [to_api_dict(r, include_snapshot=False) for r in rows]}
 
 
 def clear(db: Session) -> int:
@@ -85,12 +89,15 @@ def clear(db: Session) -> int:
     return int(n)
 
 
-def to_api_dict(row: CompareHistory) -> dict[str, Any]:
-    return {
+def to_api_dict(row: CompareHistory, *, include_snapshot: bool = True) -> dict[str, Any]:
+    out = {
         "id": str(row.id),
         "rule_id": row.rule_id,
         "rule_name": row.rule_name or "",
         "rule_type": row.rule_type or "judge",
+        "rule_version": row.rule_version,
+        "version_name": row.version_name,
+        "requested_version": row.requested_version,
         "project_key": row.project_key,
         "project_name": row.project_name,
         "fields": row.fields or [],
@@ -101,3 +108,6 @@ def to_api_dict(row: CompareHistory) -> dict[str, Any]:
         "raw_request": row.raw_request,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
+    if include_snapshot:
+        out["rule_config_snapshot"] = row.rule_config_snapshot
+    return out

@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.rules.output_schema import OutputSchemaError, validate_output_schema
+from app.rules.field_keys import RESERVED_FIELD_IDS
 
 # 标识符的合法形态。字段 ID 与项目 key 共用——两者都会成为对外的键/路径，
 # 规则一致才不会让人记两套。
@@ -29,6 +30,14 @@ class RuleIn(BaseModel):
         default=None,
         description="所属项目的 key。null 或省略表示未分组",
     )
+    version: int | None = Field(
+        default=None, gt=0, le=2147483647, strict=True,
+        description="仅修改规则时使用：省略追加新版本，指定正整数覆盖该现有版本",
+    )
+    version_name: str = Field(
+        default="", max_length=200,
+        description="版本名称，可留空；省略时继承来源版本的名称",
+    )
     name: str | None = Field(default="", description="中文规则名(用于日志/展示)")
     description: str | None = Field(default="", description="规则描述，仅文档用")
     rule_type: Literal["judge", "custom"] = Field(
@@ -39,7 +48,7 @@ class RuleIn(BaseModel):
         description=(
             "自定义字段 ID 列表，决定本规则请求体里的字段键。"
             "不写/为空则用默认的 field_a/field_b/...。"
-            "元素须匹配 ^[A-Za-z_][A-Za-z0-9_]*$、规则内不重复、不得为 rule_id"
+            "元素须匹配 ^[A-Za-z_][A-Za-z0-9_]*$、规则内不重复、不得与接口元数据重名"
         ),
     )
     require_field_name: bool = Field(
@@ -82,8 +91,8 @@ class RuleIn(BaseModel):
                     f"field_defs 元素非法: {item!r}，"
                     "须匹配 ^[A-Za-z_][A-Za-z0-9_]*$（字母或下划线开头，只含字母数字下划线）"
                 )
-            if item == "rule_id":
-                raise ValueError("field_defs 不能包含 rule_id，它是请求体顶层保留字")
+            if item in RESERVED_FIELD_IDS:
+                raise ValueError(f"field_defs 不能包含 {item}，它是接口顶层保留字")
             if item in seen:
                 raise ValueError(f"field_defs 元素重复: {item!r}")
             seen.add(item)
@@ -92,6 +101,16 @@ class RuleIn(BaseModel):
 
 class RuleOut(RuleIn):
     """读取返回的规则结构，字段同 RuleIn。"""
+
+
+class DefaultVersionIn(BaseModel):
+    """NULL 持续跟随最新；正整数固定选用一个现有版本。"""
+
+    version: int | None = Field(..., gt=0, le=2147483647, strict=True)
+
+
+class VersionNameIn(BaseModel):
+    name: str = Field(..., max_length=200)
 
 
 class ProjectIn(BaseModel):

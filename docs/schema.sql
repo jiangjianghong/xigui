@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS `rules` (
   `prompt_template`    TEXT         NOT NULL,
   `output_schema`      JSON         NULL COMMENT 'custom 模式的 JSON Schema',
   `sort_order`         INT          NOT NULL DEFAULT 0,
+  `revision`           INT          NOT NULL DEFAULT 1 COMMENT '并发写令牌内部计数,不是配置版本号',
+  `latest_version`     INT          NOT NULL DEFAULT 1,
+  `default_version`    INT          NULL COMMENT 'NULL = 跟随最新,非NULL = 固定版本',
+  `version_seq`        INT          NOT NULL DEFAULT 1 COMMENT '版本分配高水位,删除后不回退',
   `created_at`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -46,6 +50,20 @@ CREATE TABLE IF NOT EXISTS `rules` (
     REFERENCES `projects` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 版本挂稳定内部主键,业务 rule_id 改名不会断开版本链。
+-- config 包含八个完整配置字段；id/project/sort_order 不属于版本。
+CREATE TABLE IF NOT EXISTS `rule_versions` (
+  `rule_pk`     BIGINT       NOT NULL,
+  `version`     INT          NOT NULL,
+  `name`        VARCHAR(200) NOT NULL DEFAULT '',
+  `config`      JSON         NOT NULL,
+  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`rule_pk`, `version`),
+  CONSTRAINT `fk_rule_versions_rule` FOREIGN KEY (`rule_pk`)
+    REFERENCES `rules` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 刻意不设外键:存的是调用当时的快照。规则后续改名/删除/换项目
 -- 都不该影响既有历史。
 CREATE TABLE IF NOT EXISTS `compare_history` (
@@ -53,6 +71,10 @@ CREATE TABLE IF NOT EXISTS `compare_history` (
   `rule_id`      VARCHAR(64)  NOT NULL,
   `rule_name`    VARCHAR(128) NOT NULL DEFAULT '',
   `rule_type`    VARCHAR(16)  NOT NULL DEFAULT 'judge',
+  `rule_version` INT          NULL COMMENT '实际执行版本,旧历史保留NULL',
+  `version_name` VARCHAR(200) NULL COMMENT '调用前冻结的版本名称',
+  `rule_config_snapshot` JSON NULL COMMENT '调用时业务id加八配置字段,旧历史保留NULL',
+  `requested_version` INT     NULL COMMENT '/compare query显式指定的版本,自动选版时NULL',
   `project_key`  VARCHAR(64)  NULL,
   `project_name` VARCHAR(128) NULL,
   `fields`       JSON         NOT NULL,
