@@ -224,16 +224,42 @@
         .table-row:hover { background: rgba(232, 239, 230, 0.45); }
         .table-row td { padding: 12px 16px; font-size: 14px; color: var(--bio-dark); }
 
-        /* 规则表:7 列,且右侧还要让出 236px 给项目栏。表格是 auto layout,
-           宽度不够时浏览器会优先压缩徽章列和操作列,把「未分组」「编辑」
-           「删除」挤成换行。故除规则名列外一律禁止换行,内边距也收窄一点;
-           真的放不下时由外层 .overflow-x-auto 横向滚动,而不是把内容折断。 */
+        /* 规则页利用宽屏；其他标签页保留原来的阅读宽度。
+           1920 - 页面边距48 - 项目栏236 - 间距20 - 卡片内边距/边框50
+           = 表格可用1566px，足以容纳下面1552px的十列布局。 */
+        .workspace-shell { max-width: 1280px; }
+        body.rules-page .workspace-shell { max-width: 1920px; }
+        #rules-table { table-layout: fixed; min-width: 1552px; }
         #rules-table th, #rules-table td { white-space: nowrap; padding-left: 12px; padding-right: 12px; }
-        /* 规则名是唯一该吸收剩余宽度的列,允许它换行 */
-        #rules-table th:nth-child(3), #rules-table td:nth-child(3) { white-space: normal; min-width: 132px; }
-        #rules-table { min-width: 820px; }
-        #rules-table { min-width: 1180px; }
-        .version-default-select { min-width: 180px; max-width: 250px; }
+        #rules-table .rules-col-check { width: 40px; }
+        #rules-table .rules-col-id { width: 104px; }
+        #rules-table .rules-col-mode { width: 88px; }
+        #rules-table .rules-col-project { width: 168px; }
+        #rules-table .rules-col-required { width: 96px; }
+        #rules-table .rules-col-system { width: 136px; }
+        #rules-table .rules-col-latest { width: 172px; }
+        #rules-table .rules-col-default { width: 208px; }
+        #rules-table .rules-col-actions { width: 260px; }
+        /* 规则名至少280px并吸收剩余宽度；长项目/版本名换行，不挤占原有内容。 */
+        #rules-table th:nth-child(2), #rules-table td:nth-child(2),
+        #rules-table th:nth-child(3), #rules-table td:nth-child(3),
+        #rules-table th:nth-child(5), #rules-table td:nth-child(5),
+        #rules-table th:nth-child(8), #rules-table td:nth-child(8) { white-space: normal; overflow-wrap: anywhere; }
+        #rules-table td:nth-child(5) .badge, #rules-table td:nth-child(8) .badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+        .version-default-select { min-width: 0; max-width: none; }
+        @media (max-width: 1024px) {
+            .rules-layout { flex-direction: column; }
+            .rules-sidebar { width: 100% !important; }
+            .rules-card { width: 100%; }
+            .rules-card-header { flex-wrap: wrap; gap: 16px; }
+            .rules-card-actions { flex-shrink: 0; }
+            .rules-card-actions > button { white-space: nowrap; }
+        }
+        @media (max-width: 640px) {
+            #page-rules .rules-card { padding: 16px; }
+            #page-rules .rules-card-header { flex-direction: column; align-items: stretch; gap: 16px; }
+            .rules-card-actions { flex-wrap: wrap; }
+        }
         .modal.version-management-modal { max-width: 1100px; }
         .version-management-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
         .version-sidebar { display: grid; gap: 8px; max-height: 60vh; overflow-y: auto; }
@@ -448,14 +474,14 @@
         }
     </style>
 </head>
-<body class="min-h-screen">
+<body class="min-h-screen rules-page">
     <!-- 有机背景形状 -->
     <div class="bio-blob bio-blob-1"></div>
     <div class="bio-blob bio-blob-2"></div>
     <div class="bio-blob bio-blob-3"></div>
 
     <header class="sticky top-0 z-50" style="background: rgba(245, 242, 235, 0.8); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid rgba(141, 170, 145, 0.4);">
-        <div class="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
+        <div class="workspace-shell mx-auto px-6 h-16 flex items-center justify-between">
             <div class="flex items-center gap-3">
                 <div class="w-9 h-9 flex items-center justify-center" style="background: var(--bio-dark); border-radius: 50% 50% 50% 8px; box-shadow: 0 4px 12px rgba(44, 76, 59, 0.3);">
                     <i class="ri-plant-line text-white text-lg sway"></i>
@@ -483,13 +509,13 @@
         </div>
     </header>
 
-    <main class="max-w-7xl mx-auto px-6 py-8">
+    <main class="workspace-shell mx-auto px-6 py-8">
         <!-- ====== 规则管理 ====== -->
         <section id="page-rules">
-            <div class="flex gap-5 items-start">
+            <div class="rules-layout flex gap-5 items-start">
 
                 <!-- 左栏:项目 -->
-                <aside class="card p-4" style="width: 236px; flex-shrink: 0;">
+                <aside class="rules-sidebar card p-4" style="width: 236px; flex-shrink: 0;">
                     <div class="flex items-center justify-between mb-3">
                         <h3 class="text-sm font-bold flex items-center gap-2" style="color: var(--bio-dark);">
                             <i class="ri-plant-line text-brand-600"></i> 项目
@@ -502,8 +528,8 @@
                 </aside>
 
                 <!-- 右栏:规则表格 -->
-                <div class="card p-6 flex-1 min-w-0">
-                    <div class="flex items-center justify-between mb-5">
+                <div class="rules-card card p-6 flex-1 min-w-0">
+                    <div class="rules-card-header flex items-center justify-between mb-5">
                         <div>
                             <h2 class="text-base font-bold text-surface-900 flex items-center gap-2">
                                 <i class="ri-leaf-line text-brand-600"></i>
@@ -511,7 +537,7 @@
                             </h2>
                             <p class="text-sm text-surface-500 mt-1">所有规则统一走 LLM,判定标准由 <code>prompt_template</code> 描述。修改后立即生效,无需重启。</p>
                         </div>
-                        <div class="flex items-center gap-2">
+                        <div class="rules-card-actions flex items-center gap-2">
                             <button class="btn-outline" onclick="triggerImport()" title="从 yaml 导入(合并 upsert)">
                                 <i class="ri-upload-2-line mr-1"></i> 导入
                             </button>
@@ -524,11 +550,23 @@
                         </div>
                     </div>
 
-                    <div class="overflow-x-auto">
+                    <div class="overflow-x-auto" tabindex="0" role="region" aria-label="规则列表，可横向滚动查看全部列">
                         <table id="rules-table" class="w-full">
+                            <colgroup>
+                                <col class="rules-col-check">
+                                <col class="rules-col-id">
+                                <col>
+                                <col class="rules-col-mode">
+                                <col class="rules-col-project">
+                                <col class="rules-col-required">
+                                <col class="rules-col-system">
+                                <col class="rules-col-latest">
+                                <col class="rules-col-default">
+                                <col class="rules-col-actions">
+                            </colgroup>
                             <thead class="table-header">
                                 <tr>
-                                    <th style="width: 36px;">
+                                    <th>
                                         <input type="checkbox" id="rules-check-all" onchange="toggleSelectAll(this.checked)">
                                     </th>
                                     <th>ID</th>

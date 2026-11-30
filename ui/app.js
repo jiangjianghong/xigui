@@ -50,6 +50,7 @@ function escape(s) {
 // ---------------------------------------------------------------------------
 
 function switchTab(tab) {
+    document.body.classList.toggle('rules-page', tab === 'rules');
     for (const t of ['rules', 'playground', 'history', 'access', 'model']) {
         document.getElementById(`tab-${t}`).classList.toggle('active', t === tab);
         document.getElementById(`page-${t}`).classList.toggle('hidden', t !== tab);
