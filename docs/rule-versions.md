@@ -127,7 +127,9 @@ curl -X POST 'http://localhost:6549/compare?version=2' \
 ```json
 {
   "rule_id": "R_VER",
+  "rule_name": "金额一致",
   "rule_version": 2,
+  "version_name": "候选",
   "rule_type": "judge",
   "result": true,
   "reason": "金额一致",
@@ -140,7 +142,7 @@ curl -X POST 'http://localhost:6549/compare?version=2' \
 
 字段集合、`name` 必填、`rule_type` 和 `output_schema` 都以实际选中版本为准。非法版本参数返回 422，不存在的版本返回 404，两者均不调用 LLM。未提供字段名时，响应继续省略 `name`，不会输出 `name: null`。
 
-`field_defs` 顶层禁止 `rule_id`、`rule_version`、`rule_type`、`result`、`reason`、`time`、`cost`，新增、编辑和 YAML 导入使用同一约束。旧库存量不在启动时预扫描；实际选中冲突配置时拒绝使用。`version` 不在此保留集合内，仍能作为普通动态字段，以 `{"value":"业务值"}` 传入；URL query `version` 单独负责选版。`output_schema.properties` 里的嵌套属性名不受顶层保留字限制。
+`field_defs` 顶层禁止 `rule_id`、`rule_name`、`rule_version`、`version_name`、`rule_type`、`result`、`reason`、`time`、`cost`，新增、编辑和 YAML 导入使用同一约束。旧库存量不在启动时预扫描；实际选中冲突配置时拒绝使用。`version` 不在此保留集合内，仍能作为普通动态字段，以 `{"value":"业务值"}` 传入；URL query `version` 单独负责选版。`output_schema.properties` 里的嵌套属性名不受顶层保留字限制。
 
 ## 版本名称、删除和差异
 

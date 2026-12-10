@@ -80,7 +80,7 @@ def compare(
     # 在调用模型之前完全脱离 ORM，后续覆盖/删除规则或版本不改变在途调用。
     rule_cfg = {"id": req.rule_id, **deepcopy(selected["config"])}
     actual_version = selected["version"]
-    version_name = selected["name"]
+    version_name = selected["name"] or ""
     rule_name = rule_cfg.get("name") or ""
     project_key = rule_row.project.key if rule_row.project else None
     project_name = rule_row.project.name if rule_row.project else None
@@ -187,7 +187,9 @@ def compare(
 
     return CompareResponse(
         rule_id=req.rule_id,
+        rule_name=rule_name,
         rule_version=actual_version,
+        version_name=version_name,
         rule_type=rule_cfg.get("rule_type", "judge"),
         result=res.match,
         reason=res.reason,

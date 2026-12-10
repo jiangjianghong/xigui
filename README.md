@@ -8,7 +8,7 @@
 
 - 输入:规则 ID + 平铺的字段键 `{rule_id, field_a: {name?, value}, field_b: {...}}`。键名由规则的 `field_defs` 决定,未配则是 `field_a`/`field_b`/...
 - 处理:按实际选中的规则版本及其 `prompt_template` 调 LLM 做比对；可用 `POST /compare?version=2` 临时指定版本
-- 输出:`{rule_id, rule_version, rule_type, result, reason, time, cost, <平铺字段>}`。`rule_version` 是实际执行的整数版本；判断规则的 `result` 是布尔值，custom 规则返回纯文本字符串或结构化 JSON。
+- 输出:`{rule_id, rule_name, rule_version, version_name, rule_type, result, reason, time, cost, <平铺字段>}`。`rule_version` 是实际执行的整数版本，`rule_name` / `version_name` 分别是该版本的规则名与版本名；判断规则的 `result` 是布尔值，custom 规则返回纯文本字符串或结构化 JSON。
 
 **所有规则都走 LLM**,判定边界由规则的 `prompt_template` 用自然语言描述。规则存在 **MySQL** 里，通过 Web UI 或接口增删改，每条规则分别维护 V1、V2 等配置版本。请求按“显式 `?version` → 固定默认版本 → 最新版”选版，每次请求实时读库。`config/rules.yaml` 已降级为**导入导出的载体格式**——直接编辑它不会生效。
 
@@ -87,7 +87,7 @@ curl -X POST http://localhost:6549/compare \
   -d '{"rule_id":"R001",
        "field_a":{"name":"项目代码","value":"  2024-001 "},
        "field_b":{"name":"项目代码","value":"2024-001"}}'
-# {"rule_id":"R001","rule_version":1,"rule_type":"judge","result":true,"reason":"两个项目代码一致","time":312,
+# {"rule_id":"R001","rule_name":"项目代码一致","rule_version":1,"version_name":"","rule_type":"judge","result":true,"reason":"两个项目代码一致","time":312,
 #  "cost":{"prompt_tokens":156,"completion_tokens":12,"total_tokens":168},
 #  "field_a":{"name":"项目代码","value":"  2024-001 "},
 #  "field_b":{"name":"项目代码","value":"2024-001"}}
@@ -117,7 +117,7 @@ curl -X POST http://localhost:6549/compare \
 
 保存时省略 `version` 会追加版本；请求体带 `"version": 2` 则覆盖 V2。配置和版本名称都未变时不生成版本。`version_name` 最多 200 字，省略时继承目标版本名称；独立修改版本名称使用 PATCH，不追加版本。写请求可携带读取到的 `X-Rule-Revision`，并发冲突返回 409；旧调用方不传仍可写。
 
-`field_defs` 的顶层字段键不得为 `rule_id`、`rule_version`、`rule_type`、`result`、`reason`、`time`、`cost`。请求体中的动态字段 `version` 仍可使用；`output_schema.properties` 内的嵌套属性不受该保留字限制。
+`field_defs` 的顶层字段键不得为 `rule_id`、`rule_name`、`rule_version`、`version_name`、`rule_type`、`result`、`reason`、`time`、`cost`。请求体中的动态字段 `version` 仍可使用；`output_schema.properties` 内的嵌套属性不受该保留字限制。
 
 详见 [规则版本操作与接口示例](docs/rule-versions.md) 和 [接口文档](api.md)。
 

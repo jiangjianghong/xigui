@@ -629,7 +629,7 @@ function renderPgResult(data, browserElapsed) {
         : `<div class="result-card ${cls}"><div class="flex items-center gap-2 mb-2"><i class="${icon} text-xl"></i><span class="font-semibold text-surface-900">${label}</span></div><div class="text-sm text-surface-700 leading-relaxed"><b>理由:</b> ${escape(data.reason)}</div></div>`;
     box.innerHTML = `
         ${resultMarkup}
-        <p class="field-help mt-3">实际执行版本：${Number.isInteger(data.rule_version) ? 'V' + data.rule_version : '未记录版本'}</p>
+        <p class="field-help mt-3">实际执行版本：${escape(RuleVersions.actualVersionLabel(data))}</p>
         <div class="mt-3 grid grid-cols-3 gap-2 text-sm">
             <div class="card p-3"><div class="text-xs text-surface-500">耗时(后端)</div><div class="font-semibold text-surface-900">${data.time} ms</div></div>
             <div class="card p-3"><div class="text-xs text-surface-500">耗时(含网络)</div><div class="font-semibold text-surface-900">${browserElapsed} ms</div></div>

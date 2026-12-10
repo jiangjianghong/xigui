@@ -70,12 +70,24 @@ def test_field_inputs_preserves_request_order():
 
 def test_response_carries_dynamic_keys():
     resp = CompareResponse(
-        rule_id="R001", rule_version=1, result=True, reason="一致", time=12, cost=Cost(),
+        rule_id="R001", rule_name="项目代码一致", rule_version=1, version_name="正式版",
+        result=True, reason="一致", time=12, cost=Cost(),
         fields={"field_a": FieldInput(value="v1")},
     )
     dumped = resp.model_dump()
+    assert dumped["rule_name"] == "项目代码一致"
+    assert dumped["version_name"] == "正式版"
     assert dumped["field_a"] == {"name": None, "value": "v1"}
     assert "fields" not in dumped
+
+
+def test_response_name_defaults_to_empty_string():
+    resp = CompareResponse(
+        rule_id="R001", rule_version=1, result=True, reason="一致", time=1, cost=Cost(),
+    )
+    dumped = resp.model_dump(exclude_none=True)
+    assert dumped["rule_name"] == ""
+    assert dumped["version_name"] == ""
 
 
 def test_response_omits_absent_keys():

@@ -12,7 +12,7 @@ test('version helpers keep global identity out of snapshots and distinguish lega
     assert.equal(versions.actualVersionLabel({ rule_version: 2, version_name: '正式版' }), 'V2 · 正式版');
     assert.deepEqual(versions.versions({ versions: [{ version: 1 }, { version: 3 }, { version: 2 }] }).map(v => v.version), [3, 2, 1]);
     assert.equal(versions.RESERVED_FIELD_KEYS.includes('version'), false);
-    assert.deepEqual(versions.RESERVED_FIELD_KEYS, ['rule_id', 'rule_version', 'rule_type', 'result', 'reason', 'time', 'cost']);
+    assert.deepEqual(versions.RESERVED_FIELD_KEYS, ['rule_id', 'rule_name', 'rule_version', 'version_name', 'rule_type', 'result', 'reason', 'time', 'cost']);
 });
 
 test('diff renders identical configuration, prompt lines, and escaped JSON hierarchy paths', () => {
@@ -110,7 +110,7 @@ test('browser regression: defaults, old-version append, conflict preservation, d
         const request = route.request(), url = new URL(request.url());
         const selected = url.searchParams.has('version') ? Number(url.searchParams.get('version')) : db.default || db.latest;
         compares.push({ url: request.url(), body: JSON.parse(request.postData()) });
-        await route.fulfill({ json: { rule_id: 'R1', rule_version: selected, rule_type: db.configs[selected].rule_type, result: '已生成', reason: '依据', time: 1, cost: { total_tokens: 5 } } });
+        await route.fulfill({ json: { rule_id: 'R1', rule_name: db.configs[selected].name, rule_version: selected, version_name: db.names[selected], rule_type: db.configs[selected].rule_type, result: '已生成', reason: '依据', time: 1, cost: { total_tokens: 5 } } });
     });
     const select = async (id, value) => page.evaluate(({ id, value }) => { const target = document.getElementById(id); target.value = value; target.dispatchEvent(new Event('change', { bubbles: true })); }, { id, value });
     const wait = expression => page.waitForFunction(expression);

@@ -20,7 +20,8 @@ FIELD_LETTERS = string.ascii_lowercase
 # 请求字段会按同名键平铺到响应中，不能与接口元数据共享这些顶层名称。
 # query 参数 version 与请求体不在同一命名空间，仍可作为业务字段。
 RESERVED_FIELD_IDS = frozenset({
-    "rule_id", "rule_version", "rule_type", "result", "reason", "time", "cost",
+    "rule_id", "rule_name", "rule_version", "version_name", "rule_type",
+    "result", "reason", "time", "cost",
 })
 
 # 没有 prompt_template 时的最后兜底,避免崩溃。

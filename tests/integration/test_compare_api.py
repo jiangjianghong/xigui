@@ -107,6 +107,9 @@ def test_R001_returns_true_when_llm_says_match(client, seeded_rules, mock_llm):
     body = resp.json()
     assert resp.status_code == 200
     assert body["rule_id"] == "R001"
+    assert body["rule_name"] == "项目代码完全一致"
+    assert body["rule_version"] == 1
+    assert body["version_name"] == ""
     assert body["result"] is True
     assert body["cost"]["total_tokens"] == 108
     assert body["time"] >= 0
@@ -442,6 +445,8 @@ def test_custom_compare_returns_structured_result_and_records_history(client, db
     })
 
     assert resp.status_code == 200
+    assert resp.json()["rule_name"] == ""
+    assert resp.json()["version_name"] == ""
     assert resp.json()["rule_type"] == "custom"
     assert resp.json()["result"] == {"category": "供水工程"}
     history = repo_history.list_records(db, rule_id="RCUSTOM")["items"]

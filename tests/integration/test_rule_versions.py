@@ -23,7 +23,7 @@ CONFIG = {
     "prompt_template": "V1: {left} / {right}",
     "output_schema": None,
 }
-RESERVED = ["rule_id", "rule_version", "rule_type", "result", "reason", "time", "cost"]
+RESERVED = ["rule_id", "rule_name", "rule_version", "version_name", "rule_type", "result", "reason", "time", "cost"]
 
 
 def _payload(**changes):
@@ -377,6 +377,11 @@ def test_history_freezes_config_name_and_requested_version_before_llm(client, st
     stub_llm["during_call"] = _mutate
     response = _compare(client, 1)
     assert response.status_code == 200
+    body = response.json()
+    assert body["rule_id"] == "RV"
+    assert body["rule_name"] == CONFIG["name"]
+    assert body["rule_version"] == 1
+    assert body["version_name"] == "调用时名称"
     item = _latest_history(client)
     assert item["rule_id"] == "RV"
     assert item["rule_name"] == CONFIG["name"]
@@ -440,13 +445,27 @@ def test_output_schema_properties_can_use_metadata_names(client):
     assert _version(client, 1)["config"]["output_schema"] == schema
 
 
-def test_legacy_reserved_field_is_rejected_only_when_used(client, db, stub_llm):
-    repo_rules.create(db, _payload(field_defs=["rule_version"], prompt_template="{rule_version}"))
+def test_compare_returns_rule_name_and_version_name_of_selected_version(client, stub_llm):
+    _create(client, name="V1规则名", version_name="基线版")
+    assert _put(client, name="V2规则名", version_name="候选版").status_code == 200
+    v1 = _compare(client, 1)
+    assert v1.status_code == 200
+    assert v1.json()["rule_name"] == "V1规则名"
+    assert v1.json()["version_name"] == "基线版"
+    v2 = _compare(client)
+    assert v2.status_code == 200
+    assert v2.json()["rule_name"] == "V2规则名"
+    assert v2.json()["version_name"] == "候选版"
+
+
+@pytest.mark.parametrize("legacy_field", ["rule_version", "rule_name", "version_name"])
+def test_legacy_reserved_field_is_rejected_only_when_used(client, db, stub_llm, legacy_field):
+    repo_rules.create(db, _payload(field_defs=[legacy_field], prompt_template="{" + legacy_field + "}"))
     db.commit()
     # Existing storage is readable; selecting the incompatible config is refused
     # before prompt rendering or any model call.
     assert _get(client)["latest_version"] == 1
-    response = _compare(client, 1, rule_version={"value": "legacy input"})
+    response = _compare(client, 1, **{legacy_field: {"value": "legacy input"}})
     assert response.status_code == 422
     assert "保留字" in response.json()["detail"]
     assert stub_llm["calls"] == []

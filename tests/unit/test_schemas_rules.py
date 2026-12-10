@@ -46,7 +46,7 @@ def test_rule_project_none_is_valid():
 
 @pytest.mark.parametrize("bad", [
     ["建设单位A"], [""], ["has space"], ["1abc"], ["a-b"],
-    ["same", "same"], ["rule_id"],
+    ["same", "same"], ["rule_id"], ["rule_name"], ["version_name"],
 ])
 def test_invalid_field_defs(bad):
     with pytest.raises(ValidationError):

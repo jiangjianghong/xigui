@@ -60,7 +60,7 @@ Query 参数：`version` 为可选正整数，例如 `POST /compare?version=2`�
 
 请求键必须与规则的键集合**完全相等**：少传、多传、拼错都返 422，`detail` 里会指名缺哪个/多哪个。
 
-顶层字段 ID 禁止 `rule_id`、`rule_version`、`rule_type`、`result`、`reason`、`time`、`cost`，因为成功响应与输入字段共享平铺命名空间。`version` 仍可作为普通动态字段，值必须是 `{name?, value}` 对象；它不负责选版。`output_schema.properties` 里的嵌套属性不受此保留字限制。
+顶层字段 ID 禁止 `rule_id`、`rule_name`、`rule_version`、`version_name`、`rule_type`、`result`、`reason`、`time`、`cost`，因为成功响应与输入字段共享平铺命名空间。`version` 仍可作为普通动态字段，值必须是 `{name?, value}` 对象；它不负责选版。`output_schema.properties` 里的嵌套属性不受此保留字限制。
 
 请求示例：
 
@@ -91,7 +91,9 @@ Query 参数：`version` 为可选正整数，例如 `POST /compare?version=2`�
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `rule_id` | string | 回显传入的规则 ID |
+| `rule_name` | string | 本次实际执行版本的规则名称（未命名时为空字符串） |
 | `rule_version` | int | 本次实际执行的规则版本，按每条规则独立编号 |
+| `version_name` | string | 本次实际执行的版本名称（未命名时为空字符串） |
 | `rule_type` | string | `judge` 或 `custom` |
 | `result` | bool \| string \| object | 判断规则返回布尔值；custom 规则返回字符串或 JSON 对象 |
 | `reason` | string | 简短、可核验的中文理由(由 LLM 给出) |
@@ -106,7 +108,9 @@ Query 参数：`version` 为可选正整数，例如 `POST /compare?version=2`�
 ```json
 {
   "rule_id": "cross_rule_01",
+  "rule_name": "总投资金额一致",
   "rule_version": 1,
+  "version_name": "生产基线",
   "rule_type": "judge",
   "result": true,
   "reason": "1.2亿等于12000万元",
@@ -231,7 +235,7 @@ curl -X POST http://localhost:6549/compare -H "Content-Type: application/json" \
 | `name` | string | 否 | 中文规则名（用于日志/展示） |
 | `description` | string | 否 | 规则描述，仅文档用 |
 | `rule_type` | string | 否 | `judge`(默认)返回布尔值；`custom` 返回自定义内容 |
-| `field_defs` | list[string] | 否 | 自定义字段 ID 列表，元素即请求体里的字段键。不写/为空则用 `field_a`/`field_b`/…。元素须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、规则内不重复，且不撞七个顶层保留字（见「2. 规则比对」） |
+| `field_defs` | list[string] | 否 | 自定义字段 ID 列表，元素即请求体里的字段键。不写/为空则用 `field_a`/`field_b`/…。元素须匹配 `^[A-Za-z_][A-Za-z0-9_]*$`、规则内不重复，且不撞九个顶层保留字（见「2. 规则比对」） |
 | `require_field_name` | bool | 否 | 是否要求请求里每个 `field.name` 都必填。默认 `false` |
 | `system_prompt` | string | 否 | LLM 系统提示。留空则不向模型发送 system 消息 |
 | `prompt_template` | string | 是 | prompt 模板，占位符与字段键同名：`{field_a}` 或 `{keyan_name}`，加 `_name` 后缀引用字段名 |

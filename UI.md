@@ -10,7 +10,7 @@
 - 保存前可选择“追加新版本”或“覆盖所选版本”。默认追加：与最新版配置和版本名相同则不新增；覆盖：只改所选版，覆盖旧版不会改变最新版。覆盖最新版会更新列表展示的最新配置。
 - 仅修改版本说明名称使用独立改名操作，不创建新版本。仅改业务 ID、项目或排序也不创建配置版本，业务 ID 改名保留版本链。
 
-入版配置共八项：`name`、`description`、`rule_type`、`field_defs`、`require_field_name`、`system_prompt`、`prompt_template`、`output_schema`。字段 ID、项目 key 等现有校验继续保留。动态字段 ID 额外禁止 `rule_id/rule_version/rule_type/result/reason/time/cost`；`version` 仍可作为普通输入字段名，嵌套输出结构的 property 名不受顶层保留字限制。
+入版配置共八项：`name`、`description`、`rule_type`、`field_defs`、`require_field_name`、`system_prompt`、`prompt_template`、`output_schema`。字段 ID、项目 key 等现有校验继续保留。动态字段 ID 额外禁止 `rule_id/rule_name/rule_version/version_name/rule_type/result/reason/time/cost`；`version` 仍可作为普通输入字段名，嵌套输出结构的 property 名不受顶层保留字限制。
 
 ## 版本管理
 

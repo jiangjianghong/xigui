@@ -2,7 +2,7 @@
 (function (root) {
     'use strict';
     const CONFIG_FIELDS = ['name', 'description', 'rule_type', 'require_field_name', 'system_prompt', 'field_defs', 'prompt_template', 'output_schema'];
-    const RESERVED_FIELD_KEYS = ['rule_id', 'rule_version', 'rule_type', 'result', 'reason', 'time', 'cost'];
+    const RESERVED_FIELD_KEYS = ['rule_id', 'rule_name', 'rule_version', 'version_name', 'rule_type', 'result', 'reason', 'time', 'cost'];
     const cache = new Map();
     const state = { editor: null, history: null, pg: null, pgSequence: 0, historySequence: 0, returnFocus: null };
     const el = id => document.getElementById(id);

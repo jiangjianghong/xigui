@@ -96,7 +96,9 @@ class CompareResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     rule_id: str
+    rule_name: str = Field(default="", description="本次实际执行的规则名称")
     rule_version: int = Field(..., gt=0, description="本次实际执行的规则版本号")
+    version_name: str = Field(default="", description="本次实际执行的版本名称")
     rule_type: str = "judge"
     result: Any = Field(..., description="判断模式为布尔值；custom 模式为字符串或 JSON 结果")
     reason: str = Field(..., description="判断理由（中文）")
