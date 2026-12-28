@@ -39,8 +39,8 @@ def change(client, data, operation, kind="api_keys", **values):
 ])
 @pytest.mark.parametrize("method,path", [
     ("POST", "/compare"), ("GET", "/admin/rules"), ("GET", "/admin/history"),
-    ("POST", "/admin/import"), ("GET", "/admin/export"), ("GET", "/docs"),
-    ("GET", "/redoc"), ("GET", "/openapi.json"), ("POST", "/admin/reload-config"),
+    ("POST", "/admin/import"), ("GET", "/admin/export"),
+    ("GET", "/openapi.json"), ("POST", "/admin/reload-config"),
     ("GET", "/admin/access-control"), ("DELETE", "/admin/history"),
 ])
 def test_anonymous_denied_before_business(anonymous_client, method, path, headers):
@@ -52,10 +52,11 @@ def test_anonymous_denied_before_business(anonymous_client, method, path, header
 def test_public_surface_is_minimal(anonymous_client):
     assert anonymous_client.get("/health").json() == {"status": "ok", "service": "ai_cross_check", "version": "0.1.0"}
     assert anonymous_client.get("/auth/session").json() == {"authenticated": False, "authorized": False}
-    for path in ["/", "/ui/", "/ui/index.html", "/ui/app.js", "/ui/access.js"]:
+    for path in ["/", "/ui/", "/ui/index.html", "/ui/app.js", "/ui/access.js", "/docs", "/redoc", "/docs/oauth2-redirect"]:
         response = anonymous_client.get(path, follow_redirects=False)
         assert response.status_code == 303
         assert response.headers["location"] == "/ui/login"
+        assert response.headers["cache-control"] == "no-store"
     for path in ["/ui/login", "/ui/auth.js", "/ui/auth.css"]:
         assert anonymous_client.get(path).status_code == 200
 
@@ -310,8 +311,7 @@ def program(client, request):
     ("POST", "/admin/projects", 422), ("DELETE", "/admin/projects/demo", 404),
     ("DELETE", "/admin/history", 200), ("GET", "/admin/export", 200), ("POST", "/admin/import", 422),
     ("POST", "/admin/reload-config", 200), ("GET", "/admin/access-control", 200),
-    ("POST", "/admin/access-control/api_keys", 422), ("GET", "/docs", 200), ("GET", "/redoc", 200),
-    ("GET", "/openapi.json", 200), ("GET", "/future-api", 404), ("GET", "/ui/", 200), ("GET", "/ui/app.js", 200),
+    ("POST", "/admin/access-control/api_keys", 422), ("GET", "/future-api", 404),
 ])
 def test_program_has_full_route_access(program, method, path, expected):
     response = program.request(method, path)
@@ -508,3 +508,50 @@ def test_config_lock_timeout_is_retryable(client, monkeypatch):
     })
     assert response.status_code == 503
     assert '稍后重试' in response.json()['detail']
+
+
+def test_program_cannot_access_ui_or_docs_without_session(program):
+    for method in ("GET", "HEAD"):
+        for path in (
+            "/", "/ui", "/ui/", "/ui/index.html", "/ui/app.js", "/ui/access.js",
+            "/docs", "/docs/", "/redoc", "/redoc/", "/docs/oauth2-redirect",
+        ):
+            response = program.request(method, path, follow_redirects=False)
+            assert response.status_code == 303, (method, path, response.status_code)
+            assert response.headers["location"] == "/ui/login"
+            assert response.headers["cache-control"] == "no-store"
+    response = program.get("/openapi.json", follow_redirects=False)
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
+    assert program.get("/ui/login").status_code == 200
+
+
+def test_program_can_access_ui_and_docs_only_while_logged_in(program):
+    assert program.post("/auth/login", json=LOGIN, headers=XHR).status_code == 200
+    for path in ("/ui/", "/ui/app.js", "/docs", "/redoc", "/openapi.json"):
+        assert program.get(path).status_code == 200, path
+    assert program.post("/auth/logout", headers=XHR).status_code == 200
+    for path in ("/ui/", "/docs", "/redoc"):
+        response = program.get(path, follow_redirects=False)
+        assert response.status_code == 303, path
+        assert response.headers["location"] == "/ui/login"
+    assert program.get("/openapi.json").status_code == 401
+    assert program.get("/admin/rules").status_code == 200
+    assert program.post("/compare", json={"rule_id": "missing", "field_a": {"value": "1"}, "field_b": {"value": "1"}}).status_code == 404
+    assert program.post("/auth/login", json=LOGIN, headers=XHR).status_code == 200
+    assert program.get("/ui/").status_code == 200
+    auth.admin_auth.reset()
+    for path in ("/ui/", "/docs", "/redoc"):
+        response = program.get(path, follow_redirects=False)
+        assert response.status_code == 303, path
+        assert response.headers["location"] == "/ui/login"
+    assert program.get("/openapi.json").status_code == 401
+    assert program.get("/admin/rules").status_code == 200
+    assert program.post("/compare", json={"rule_id": "missing", "field_a": {"value": "1"}, "field_b": {"value": "1"}}).status_code == 404
+
+
+def test_ui_auth_js_checks_authenticated_only():
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[2] / "ui" / "auth.js").read_text(encoding="utf-8")
+    assert "session.authenticated" in source
+    assert "session.authorized" not in source

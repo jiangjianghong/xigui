@@ -8,7 +8,7 @@
 - 基础路径：`/`（无前缀）
 - 编码：UTF-8
 - 数据格式：JSON
-- 鉴权：管理员会话、有效程序 API Key 或命中 IP 白名单均可访问全部接口和文档。程序请求携带 `Authorization: Bearer xj_...`。完整权限及登录/密钥管理 API 见 [鉴权文档](docs/authentication.md)。
+- 鉴权：Web 后台页面及接口文档（`/docs`、`/redoc`、`/openapi.json`）仅限管理员登录会话访问；业务与管理 API 接口支持管理员会话、有效程序 API Key 或命中 IP 白名单。程序请求携带 `Authorization: Bearer xj_...`。完整权限及登录/密钥管理 API 见 [鉴权文档](docs/authentication.md)。
 - 使用管理员 Cookie 的修改请求与登录请求需带 `X-Requested-With: XMLHttpRequest`；Key/IP 调用不依赖此请求头。不开放跨域 CORS。
 - 规则写操作可携带 `X-Rule-Revision: <最近读取的 revision>` 做并发保护；令牌过期返回 409 且不写入。不传保留旧调用兼容。`revision` 是不透明令牌，与配置版本号无关。
 

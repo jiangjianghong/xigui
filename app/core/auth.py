@@ -26,6 +26,8 @@ from app.schemas.security import (
 COOKIE_NAME = "xigui_session"  # Do not collide with the sibling xijuan service on the same host.
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_FILES = {"/ui/login", "/ui/login.html", "/ui/auth.js", "/ui/auth.css"}
+DOCS_PAGE_PATHS = {"/docs", "/redoc", "/docs/oauth2-redirect"}
+DOCS_DATA_PATHS = {"/openapi.json"}
 
 
 class LoginError(Exception):
@@ -230,7 +232,12 @@ class AuthMiddleware:
                 await reject(403, "登录请求缺少安全请求头")
                 return
             public = True
-        # A valid session, API Key or allowlisted IP authorizes every route.
+        is_ui = canonical in {"/", "/ui"} or path.startswith("/ui/")
+        is_doc_page = canonical in DOCS_PAGE_PATHS
+        is_doc_data = canonical in DOCS_DATA_PATHS
+        session_only = not public and (is_ui or is_doc_page or is_doc_data)
+        # A valid session authorizes every route. API Keys and allowlisted IPs
+        # authorize API routes, while Web UI and API docs require an admin login.
         # Do not compare browser Origin with an upstream Host/scheme that a
         # reverse proxy may rewrite. Cookie-only mutations still require XHR;
         # the header alone never authenticates a caller. Independent Key/IP
@@ -238,14 +245,21 @@ class AuthMiddleware:
         state["auth_identity"] = (f"key:{key_id}" if key_id else
                                   f"ip:{state['client_ip']}" if allowed_ip else
                                   "admin" if session else None)
-        if not public and not key_id and not allowed_ip:
+        if session_only:
+            if not session:
+                if (is_ui or is_doc_page) and method in {"GET", "HEAD"}:
+                    await RedirectResponse("/ui/login", status_code=303)(scope, receive, secured_send)
+                    return
+                await reject(401, "请先登录管理员账号")
+                return
+            if method not in SAFE_METHODS and request.headers.get("x-requested-with") != "XMLHttpRequest":
+                await reject(403, "请求缺少安全请求头，请刷新页面")
+                return
+        elif not public and not key_id and not allowed_ip:
             if session:
                 if method not in SAFE_METHODS and request.headers.get("x-requested-with") != "XMLHttpRequest":
                     await reject(403, "请求缺少安全请求头，请刷新页面")
                     return
-            elif canonical == "/" or canonical == "/ui" or path.startswith("/ui/"):
-                await RedirectResponse("/ui/login", status_code=303)(scope, receive, secured_send)
-                return
             else:
                 await reject(401, "请登录、提供有效 API Key 或使用白名单 IP",
                              headers={"WWW-Authenticate": "Bearer"})

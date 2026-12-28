@@ -1,6 +1,6 @@
 # 鉴权与接口访问控制
 
-所有 HTTP 请求先经过统一鉴权。管理员登录会话、有效 API Key、启用的 IP 白名单是三种等价的鉴权方式，任一满足即可访问全部接口和后台页面，包括管理操作、接口文档以及后续新增接口。未通过任何一种鉴权的请求仍被拒绝（公开资源除外）。
+所有 HTTP 请求先经过统一鉴权。Web 后台页面（`/`、`/ui`、`/ui/*` 非公开资源）及接口文档（`/docs`、`/redoc`、`/docs/oauth2-redirect`、`/openapi.json`）**仅允许有效的管理员登录会话访问**，API Key 与 IP 白名单不会放行页面和文档。业务与管理 API（`/compare`、`/admin/*` 及后续新增 API 接口）继续接受管理员登录会话、有效 API Key、启用的 IP 白名单三种等价鉴权方式，任一满足即可访问。未通过鉴权的请求仍被拒绝（公开资源除外）。
 
 页面登录成功后，前端携带有效会话即可执行全部操作，无需将管理员浏览器的 IP 加入白名单，也无需额外填写 API Key。外部程序未携带有效登录会话时，必须命中启用的 IP 白名单或提供有效 API Key；仅添加 `X-Requested-With`、`Origin` 等请求头不能获得权限。持有有效管理员会话的脚本与页面使用相同权限。
 
@@ -25,7 +25,7 @@ uv run python scripts/set_admin_password.py --generate-to data/admin-initial-pas
 
 首次访问 `/`、`/ui`、`/ui/` 的 GET/HEAD 页面导航，未登录仍跳转到登录页，不会开放后台权限。登录地址不带文件后缀，端口沿用 `app.port` 配置；例如端口配置为 `5019` 时是 `http://127.0.0.1:5019/ui/login`。旧的 `/ui/login.html` 和带尾斜杠的 `/ui/login/` 会跳转至 `/ui/login`。登录页、重新登录弹窗和服务端统一校验 6–12 字符，超出范围返回 `422`。
 
-`GET /auth/session` 返回 `authenticated` 和 `authorized`。登录会话还会返回用户名和 `expires_at`；通过 API Key 或白名单时返回对应身份，不返回会话到期时间。`POST /auth/logout` 只使当前登录会话失效并清除 Cookie，不撤销 API Key 或白名单权限。会话默认固定 30 分钟，不因操作续期；到期、退出、重启、加载新的管理员账号或密码哈希时失效。同一来源连续失败 5 次锁定 5 分钟，锁定响应为 `429` 并带 `Retry-After`。所有鉴权方式都失效后，后台会弹出重新登录窗口，保留当前页面的表单；重新登录后需再次提交，不会自动重放修改请求。
+`GET /auth/session` 返回 `authenticated` 和 `authorized`。登录会话还会返回用户名和 `expires_at`；通过 API Key 或白名单时返回对应身份，不返回会话到期时间。`POST /auth/logout` 只使当前登录会话失效并清除 Cookie，不撤销 API Key 或白名单权限。会话默认固定 30 分钟，不因操作续期；到期、退出、重启、加载新的管理员账号或密码哈希时失效。同一来源连续失败 5 次锁定 5 分钟，锁定响应为 `429` 并带 `Retry-After`。管理员会话失效后（即使来源命中 IP 白名单），后台前端会弹出重新登录窗口，保留当前页面的表单；重新登录后需再次提交，不会自动重放修改请求。
 
 ## 权限
 
@@ -37,7 +37,7 @@ uv run python scripts/set_admin_password.py --generate-to data/admin-initial-pas
 | `GET /admin/history`、`GET /admin/history/{record_id}` | 允许 | 允许 |
 | 新增、修改、删除规则或项目，批量归属调整 | 允许 | 允许 |
 | 清空历史、导入、导出、重载配置 | 允许 | 允许 |
-| 后台、`/docs`、`/redoc`、`/openapi.json` | 允许 | 允许 |
+| 后台、`/docs`、`/redoc`、`/docs/oauth2-redirect`、`/openapi.json` | 允许 | 拒绝（需管理员登录） |
 | 管理 Key / 白名单 | 允许 | 允许 |
 | 后续新增接口 | 允许 | 允许 |
 
